@@ -73,9 +73,12 @@ spec:
           restartPolicy: Never
           containers:
             - name: monitor
-              image: xnat-platform-monitor:latest
+              image: xnat-platform-monitor:home-storage-20261016
               imagePullPolicy: IfNotPresent
               env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef: {fieldPath: spec.nodeName}
                 - name: SMTP_USER
                   valueFrom:
                     secretKeyRef: { name: platform-monitor-smtp, key: username }
@@ -122,6 +125,7 @@ spec:
                 - name: host-root
                   mountPath: /host
                   readOnly: true
+                  mountPropagation: HostToContainer
                 - name: monitor-state
                   mountPath: /state
                 # Dedicated bind of the gcsfuse submount for the db-backup

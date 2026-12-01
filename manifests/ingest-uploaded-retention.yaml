@@ -3,8 +3,9 @@
 # uploaded/<stamp>/<session>/ in the SeaweedFS ingest bucket. Those copies are
 # redundant once the nightly GCS archiver has backed the session up (the data
 # then lives in the XNAT archive and gs://xnat-lucas-archive). This CronJob
-# deletes uploaded copies older than RETENTION_DAYS whose session has a GCS
-# .backup_complete marker, checked through the local object-store FUSE mount.
+# runs hourly and deletes uploaded copies older than 48 hours (RETENTION_DAYS=2)
+# whose session has a GCS .backup_complete marker, checked through the local
+# object-store FUSE mount.
 # Copies without a marker are kept and reported. Stale .uploads multipart
 # debris older than the retention window is removed too.
 #
@@ -31,7 +32,7 @@ data:
     FILER = os.environ.get("FILER_URL", "http://seaweedfs.seaweedfs.svc.cluster.local:8888").rstrip("/")
     BUCKET_PATH = os.environ.get("BUCKET_PATH", "/buckets/ingest-bucket")
     OBJECT_STORE = os.environ.get("OBJECT_STORE_SESSIONS", "/object-store/sessions")
-    RETENTION_DAYS = int(os.environ.get("RETENTION_DAYS", "7"))
+    RETENTION_DAYS = int(os.environ.get("RETENTION_DAYS", "2"))
     DRY_RUN = os.environ.get("DRY_RUN", "0").lower() in {"1", "true", "yes"}
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
@@ -115,7 +116,7 @@ metadata:
   name: ingest-uploaded-retention
   namespace: ais-xnat
 spec:
-  schedule: "0 4 * * *"
+  schedule: "0 * * * *"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3
@@ -134,7 +135,7 @@ spec:
                 - /opt/retention/retention.py
               env:
                 - name: RETENTION_DAYS
-                  value: "7"
+                  value: "2"
               volumeMounts:
                 - name: script
                   mountPath: /opt/retention

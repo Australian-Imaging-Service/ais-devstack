@@ -1,5 +1,5 @@
 # SeaweedFS volume vacuum
-# Filer-level deletes (e.g. the 4am ingest-uploaded-retention CronJob) only mark
+# Filer-level deletes (e.g. the hourly ingest-uploaded-retention CronJob) mark
 # needles as deleted; timed-out S3 copies can also leave old volume needles with
 # no filer reference at all. This job first runs volume.fsck against the single
 # filer to mark old orphan needles deleted, then reclaims both kinds of garbage
@@ -10,8 +10,8 @@
 # explicitly by volume id, one at a time, verifying every compact revision
 # before moving on. It also disables the master's periodic automatic vacuum so
 # this CronJob is the only scheduler for the lifetime of the master process.
-# Runs four times a day (05/11/17/23 UTC; the 5am slot stays after the 4am
-# retention) so peak dead-needle space stays bounded to a few hours of ingest
+# Runs four times a day (05/11/17/23 UTC), reclaiming garbage left by hourly
+# retention so peak dead-needle space stays bounded to a few hours of ingest
 # churn instead of a full day. Needle deletions propagate to volume servers
 # asynchronously; garbage not yet visible in volume.list is picked up on the
 # next run.

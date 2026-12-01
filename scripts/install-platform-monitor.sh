@@ -14,7 +14,7 @@ KUBECTL="sudo kubectl"
 
 SMTP_USERNAME="${SMTP_USERNAME:-mail.neurodesk@gmail.com}"
 ALERT_TO="${ALERT_TO:-$SMTP_USERNAME}"
-IMAGE_NAME="${IMAGE_NAME:-xnat-platform-monitor:latest}"
+IMAGE_NAME="${IMAGE_NAME:-xnat-platform-monitor:home-storage-20261016}"
 
 if docker info >/dev/null 2>&1; then
     DOCKER=(docker)

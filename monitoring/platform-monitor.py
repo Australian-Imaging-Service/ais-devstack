@@ -14,7 +14,7 @@ Checks:
   - public TLS certificate expiry
   - Container Service Docker daemon ping
   - XNAT-to-JupyterHub service authentication and launch policy
-  - stale JupyterHub named servers and unhealthy Jupyter home volumes
+  - stale JupyterHub named servers, unhealthy/full Jupyter home volumes
   - newly failed XNAT workflows (Postgres wrk_workflowdata)
   - pending project access requests (Postgres xs_par_table)
   - edge ingest heartbeats, blocked routing, and delayed DICOM re-imports
@@ -667,6 +667,71 @@ def check_jupyter_volumes():
         f"{total} Longhorn volume(s), {len(bad)} unhealthy"))
 
 
+def check_jupyter_home_storage():
+    """Check mounted home filesystems, distinct from Longhorn replica health.
+
+    The existing read-only host mount exposes this node's CSI mountpoints.
+    Never stat an unmounted directory: it would report node-disk free space
+    instead of the user's bounded filesystem. Detached homes are not mounted
+    just for monitoring; they are checked while their notebook is running.
+    """
+    volumes = k8s_get(
+        "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes").get("items", [])
+    homes = {}
+    for volume in volumes:
+        status = volume.get("status", {}).get("kubernetesStatus", {}) or {}
+        pvc = status.get("pvcName", "")
+        if status.get("namespace") == "jupyter" and pvc.startswith("jupyter-"):
+            homes[pvc] = volume["metadata"]["name"]
+    pods = k8s_get("/api/v1/namespaces/jupyter/pods").get("items", [])
+    node = os.environ.get("NODE_NAME")
+    checked, unavailable, lines = set(), set(), []
+    for pod in pods:
+        spec = pod.get("spec", {})
+        if pod.get("status", {}).get("phase") != "Running":
+            continue
+        if node and spec.get("nodeName") != node:
+            continue
+        uid = pod["metadata"]["uid"]
+        for volume in spec.get("volumes", []):
+            pvc = volume.get("persistentVolumeClaim", {}).get("claimName")
+            if pvc not in homes or pvc in checked:
+                continue
+            mount = os.path.join(HOST_ROOT, "var/lib/kubelet/pods", uid,
+                                 "volumes/kubernetes.io~csi", homes[pvc], "mount")
+            try:
+                if not os.path.ismount(mount):
+                    unavailable.add(pvc)
+                    continue
+                st = os.statvfs(mount)
+            except OSError:
+                unavailable.add(pvc)
+                continue
+            total = st.f_blocks * st.f_frsize
+            if not total:
+                unavailable.add(pvc)
+                continue
+            free = st.f_bavail * st.f_frsize
+            used_pct = 100.0 * (1 - free / total)
+            checked.add(pvc)
+            line = (f"{pvc}: {used_pct:.1f}% used, "
+                    f"{free / 2**30:.2f} GiB writable of {total / 2**30:.2f} GiB")
+            lines.append(line)
+            if used_pct >= DISK_WARN_PCT:
+                level = "CRITICAL" if used_pct >= DISK_CRIT_PCT else "High"
+                add_issue(f"jupyterhub-home-storage:{pvc}",
+                          f"{level} Jupyter home filesystem usage — {line}. "
+                          "A full home prevents notebook startup; expand its PVC "
+                          "before it fills. Longhorn replica health does not measure free space.")
+    unavailable -= checked
+    if unavailable:
+        add_issue("jupyterhub-home-storage-unavailable",
+                  "Cannot inspect mounted Jupyter home filesystem(s) through the host mount: "
+                  + ", ".join(sorted(unavailable)))
+    digest.append(("Jupyter home filesystem usage", "\n".join(lines)
+                   or "No running home filesystems measured on this node"))
+
+
 def check_database():
     conn = pg8000.native.Connection(
         PGUSER, host=PGHOST, port=PGPORT, database=PGDATABASE, password=PGPASSWORD, timeout=30)
@@ -1144,6 +1209,7 @@ def main():
     run_check("tls-cert", check_tls_cert)
     run_check("xnat-authenticated-services", check_xnat_authenticated_services)
     run_check("jupyter-volumes", check_jupyter_volumes)
+    run_check("jupyter-home-storage", check_jupyter_home_storage)
     run_check("database", check_database)
     run_check("edge-ingest-health", check_edge_ingest_health)
     run_check("ingest-backlog", check_ingest_backlog)

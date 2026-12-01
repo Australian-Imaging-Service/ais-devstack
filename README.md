@@ -440,3 +440,18 @@ See the following files in `jupyterhub/` for more details:
 - `README.md` - Architecture overview
 - `XNAT-CONFIGURATION.md` - XNAT plugin setup
 - `TROUBLESHOOTING.md` - Common issues and solutions
+
+## XNAT maintenance jobs during restarts
+
+For an existing deployment with `bids-app-autoconvert`,
+`container-service-project-sync`, `project-owner-sync`, and
+`qsmxt-scan-link-sync`, install their readiness gate with:
+
+```bash
+python3 scripts/install-xnat-cronjob-readiness.py --kubeconfig ~/.kube/config
+```
+
+The installer preserves the live jobs' scripts, credentials, storage, and retry
+settings. Each new job waits up to ten minutes for XNAT's login endpoint before
+starting its script. A sustained outage still fails the job. Reapply after
+replacing these CronJobs; use `--dry-run` to validate the patches first.

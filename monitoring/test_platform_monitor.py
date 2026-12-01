@@ -4,6 +4,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -245,6 +246,61 @@ class EdgeBlockedChecksTest(unittest.TestCase):
             "reason": "routing field does not match subject@group/project",
         }])
         self.assertIn(key, MONITOR.issues)
+
+
+class JupyterHomeStorageTest(unittest.TestCase):
+    def setUp(self):
+        MONITOR.issues, MONITOR.digest = {}, []
+        self.pod = {
+            "metadata": {"uid": "pod-uid"}, "status": {"phase": "Running"},
+            "spec": {"nodeName": "test-node", "volumes": [
+                {"persistentVolumeClaim": {"claimName": "jupyter-test-home"}}]},
+        }
+        self.volume = {"metadata": {"name": "pvc-test"}, "status": {
+            "kubernetesStatus": {"namespace": "jupyter", "pvcName": "jupyter-test-home"}}}
+
+    def check(self, free, *, mounted=True, pods=None):
+        pods = [self.pod] if pods is None else pods
+        def get(path):
+            return {"items": pods if path.endswith("/pods") else [self.volume]}
+        with patch.dict(os.environ, {"NODE_NAME": "test-node"}), \
+                patch.object(MONITOR, "k8s_get", side_effect=get), \
+                patch.object(MONITOR.os.path, "ismount", return_value=mounted), \
+                patch.object(MONITOR.os, "statvfs", return_value=types.SimpleNamespace(
+                    f_blocks=100, f_frsize=2**30, f_bavail=free)) as stat:
+            MONITOR.check_jupyter_home_storage()
+        return stat
+
+    def test_healthy_home(self):
+        stat = self.check(60)
+        self.assertEqual(MONITOR.issues, {})
+        self.assertIn("pod-uid/volumes/kubernetes.io~csi/pvc-test/mount", stat.call_args.args[0])
+
+    def test_full_home_alerts_even_if_longhorn_is_healthy(self):
+        self.volume["status"]["robustness"] = "healthy"
+        self.check(0)
+        self.assertIn("CRITICAL", MONITOR.issues["jupyterhub-home-storage:jupyter-test-home"])
+
+    def test_warning_before_home_is_full(self):
+        self.check(15)
+        self.assertIn("High", MONITOR.issues["jupyterhub-home-storage:jupyter-test-home"])
+
+    def test_unmounted_path_never_reports_node_disk_capacity(self):
+        stat = self.check(60, mounted=False)
+        stat.assert_not_called()
+        self.assertIn("jupyterhub-home-storage-unavailable", MONITOR.issues)
+
+    def test_shared_home_checked_once_for_multiple_named_servers(self):
+        stat = self.check(60, pods=[self.pod, self.pod])
+        stat.assert_called_once()
+
+    def test_detached_and_other_node_homes_are_skipped(self):
+        self.pod["status"]["phase"] = "Succeeded"
+        self.check(0).assert_not_called()
+        self.pod["status"]["phase"] = "Running"
+        self.pod["spec"]["nodeName"] = "another-node"
+        self.check(0).assert_not_called()
+        self.assertEqual(MONITOR.issues, {})
 
 
 if __name__ == "__main__":
