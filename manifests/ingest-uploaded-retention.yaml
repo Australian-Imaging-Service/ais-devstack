@@ -6,8 +6,13 @@
 # runs hourly and deletes uploaded copies older than 48 hours (RETENTION_DAYS=2)
 # whose session has a GCS .backup_complete marker, checked through the local
 # object-store FUSE mount.
-# Copies without a marker are kept and reported. Stale .uploads multipart
-# debris older than the retention window is removed too.
+# Copies without a marker are kept and reported.
+#
+# Failed multipart uploads leave their parts under .uploads/<id>/. An upload is
+# removed once no part has arrived for UPLOAD_STALE_HOURS (default 3). Age is
+# taken from the newest part, not the directory, so a long upload that is still
+# making progress is never removed. This was 2 days until 2026-12-24, when a
+# retry loop on one 29 GB file filled the disk with partial copies.
 #
 # Filer-level deletes only mark needles; the disk space is reclaimed by the
 # seaweedfs-vacuum CronJob (manifests/seaweedfs-vacuum.yaml) at 5am.
@@ -33,9 +38,11 @@ data:
     BUCKET_PATH = os.environ.get("BUCKET_PATH", "/buckets/ingest-bucket")
     OBJECT_STORE = os.environ.get("OBJECT_STORE_SESSIONS", "/object-store/sessions")
     RETENTION_DAYS = int(os.environ.get("RETENTION_DAYS", "2"))
+    UPLOAD_STALE_HOURS = float(os.environ.get("UPLOAD_STALE_HOURS", "3"))
     DRY_RUN = os.environ.get("DRY_RUN", "0").lower() in {"1", "true", "yes"}
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
+    upload_cutoff = datetime.now(timezone.utc) - timedelta(hours=UPLOAD_STALE_HOURS)
 
     def filer_ls(path, limit=1000):
         req = urllib.request.Request(
@@ -44,6 +51,28 @@ data:
         )
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.load(r).get("Entries") or []
+
+    def filer_ls_all(path, page=1000):
+        last = ""
+        while True:
+            query = urllib.parse.urlencode({"limit": page, "lastFileName": last})
+            req = urllib.request.Request(
+                f"{FILER}{urllib.parse.quote(path)}?{query}",
+                headers={"Accept": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=60) as r:
+                entries = json.load(r).get("Entries") or []
+            yield from entries
+            if len(entries) < page:
+                return
+            last = entries[-1]["FullPath"].rsplit("/", 1)[-1]
+
+    def entry_mtime(entry):
+        return datetime.fromisoformat(entry["Mtime"].replace("Z", "+00:00"))
+
+    def upload_last_activity(upload):
+        parts = filer_ls_all(upload["FullPath"] + "/")
+        return max([entry_mtime(upload), *map(entry_mtime, parts)])
 
     def filer_delete(path):
         if DRY_RUN:
@@ -97,9 +126,8 @@ data:
         if not subtree_has_files(stamp_entry["FullPath"]):
             filer_delete(stamp_entry["FullPath"])
 
-    for e in filer_ls(f"{BUCKET_PATH}/.uploads/"):
-        mtime = datetime.fromisoformat(e["Mtime"].replace("Z", "+00:00"))
-        if mtime < cutoff:
+    for e in list(filer_ls_all(f"{BUCKET_PATH}/.uploads/")):
+        if upload_last_activity(e) < upload_cutoff:
             filer_delete(e["FullPath"])
             deleted += 1
 
@@ -136,6 +164,8 @@ spec:
               env:
                 - name: RETENTION_DAYS
                   value: "2"
+                - name: UPLOAD_STALE_HOURS
+                  value: "3"
               volumeMounts:
                 - name: script
                   mountPath: /opt/retention
