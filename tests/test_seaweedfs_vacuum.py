@@ -1,0 +1,59 @@
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import textwrap
+import unittest
+
+
+class VacuumTest(unittest.TestCase):
+    def run_script(self, diagnostic="", summary="Total entries:31 orphan:0 0.00% 0B"):
+        manifest = Path(__file__).resolve().parents[1] / "manifests/seaweedfs-vacuum.yaml"
+        script = textwrap.dedent(manifest.read_text().split("  vacuum.sh: |\n")[1].split("\n---")[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            weed = Path(tmp) / "weed"
+            weed.write_text("""#!/bin/sh
+read first
+if [ "$first" = volume.list ]; then
+    awk 'BEGIN { for(i=1;i<=1284;i++) print "volume id:" i, (i==9 || i==10 ? "read_only:true" : "") }'
+    exit
+fi
+read cmd
+if [ "$cmd" != volume.vacuum.disable ]; then
+    read verify
+    [ "$verify -reallyDeleteFromVolume" = "$cmd" ] || exit 1
+fi
+read last
+[ "$first" = lock ] && [ "$last" = unlock ] || exit 1
+[ "$cmd" != volume.vacuum.disable ] || exit 0
+echo "$cmd" >> "$LOG"
+echo "> > total 2402 directories, 830 files"
+echo "> total 2402 directories, 830 files"
+echo "$SUMMARY"
+echo "$DIAGNOSTIC"
+""")
+            weed.chmod(0o700)
+            log = Path(tmp) / "commands"
+            env = dict(PATH=tmp + ":" + os.environ["PATH"], LOG=str(log),
+                       SEAWEEDFS_ORPHAN_PROPAGATION_DELAY_SECONDS="0",
+                       SUMMARY=summary, DIAGNOSTIC=diagnostic)
+            result = subprocess.run(["sh"], input=script, env=env, capture_output=True, text=True)
+            return result, log.read_text().splitlines()
+
+    def test_scope_and_retry(self):
+        result, commands = self.run_script("lock: rpc error: code = Unknown desc = already locked by peer")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ids = []
+        for cmd in commands:
+            self.assertLess(len(cmd), 4096)
+            self.assertRegex(cmd, r"^volume.fsck -volumeId [0-9,]+ -cutoffTimeAgo 24h -reallyDeleteFromVolume$")
+            ids.extend(map(int, cmd.split()[2].split(",")))
+        self.assertEqual(ids, [i for i in range(1, 1285) if i not in (9, 10)])
+
+    def test_stop_on_bad_batch(self):
+        for kwargs in (dict(diagnostic="> unknown command: 038,1039"),
+                       dict(diagnostic="error: purge failed"), dict(summary="Total entries:7 orphan:1 14.29% 42B"), dict(summary="")):
+            with self.subTest(**kwargs):
+                result, commands = self.run_script(**kwargs)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(len(commands), 1)

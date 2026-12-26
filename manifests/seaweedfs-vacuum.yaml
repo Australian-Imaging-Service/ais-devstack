@@ -91,8 +91,16 @@ data:
           if ($i ~ /^id:/)            { split($i, a, ":"); id = a[2] }
           if ($i == "read_only:true") { readonly = 1 }
         }
-        if (id != "" && !readonly) print id
-      }' | paste -sd, -)
+        if (readonly) next
+        if (id !~ /^[0-9]+$/) exit 1
+        # weed shell splits lines at 4096 bytes. Bound both count and bytes.
+        if (count == 500 || length(batch) + length(id) + 1 > 3000) {
+          print batch
+          batch = ""; count = 0
+        }
+        batch = batch (count++ ? "," : "") id
+      }
+      END { if (count) print batch }')
     [ -n "$writable_ids" ] || { echo "volume.list returned no writable volumes" >&2; exit 1; }
     read_only_count=$(echo "$pre_list" | grep -c 'read_only:true' || true)
     echo "orphan fsck scope excludes $read_only_count read-only volume(s)"
@@ -107,33 +115,31 @@ data:
       echo "skipping orphan fsck by explicit SEAWEEDFS_SKIP_ORPHAN_FSCK=1 override"
     else
       echo "marking SeaweedFS orphan needles older than $ORPHAN_CUTOFF"
-      if ! fsck_output=$(
-        { echo lock
-          echo "volume.fsck -volumeId $writable_ids -cutoffTimeAgo $ORPHAN_CUTOFF -reallyDeleteFromVolume"
-          echo unlock
-        } | weed_shell 2>&1
-      ); then
-        echo "$fsck_output" >&2
-        echo "volume.fsck failed or exceeded ${SHELL_TIMEOUT}s" >&2
-        exit 1
-      fi
-      echo "$fsck_output"
-      # SeaweedFS 4.00 can race its lock-renew goroutine against `unlock` in
-      # the preceding short shell session. The next `lock` then prints one or
-      # more acquisition retries while it waits for the 10-second lease to
-      # expire, but volume.fsck subsequently runs normally. Ignore only that
-      # exact retry; keep treating every command/purge error as fatal.
-      fsck_errors=$(echo "$fsck_output" | grep 'error:' | \
-        grep -vF 'lock: rpc error: code = Unknown desc = already locked by' || true)
-      if [ -n "$fsck_errors" ]; then
-        echo "$fsck_errors" >&2
-        echo "volume.fsck reported an error" >&2
-        exit 1
-      fi
-      echo "$fsck_output" | grep -Eq 'total [0-9]+ directories, [0-9]+ files' || {
-        echo "volume.fsck did not return its required namespace scan summary" >&2
-        exit 1
-      }
+      for batch in $writable_ids; do
+        command="volume.fsck -volumeId $batch -cutoffTimeAgo $ORPHAN_CUTOFF"
+        [ "${#command}" -le 3200 ] || { echo "oversized fsck command" >&2; exit 1; }
+        echo "checking volumes $batch"
+        if ! fsck_output=$(printf '%s\n' lock "$command -reallyDeleteFromVolume" "$command" unlock | weed_shell 2>&1); then
+          echo "$fsck_output" >&2
+          echo "volume.fsck failed or exceeded ${SHELL_TIMEOUT}s" >&2
+          exit 1
+        fi
+        printf '%s\n' "$fsck_output"
+        # Purge mode can omit Total. Require a second, read-only scan
+        # of the same scope to finish with zero remaining old orphans.
+        # A previous unlock can race lease renewal and cause lock retries.
+        if ! printf '%s\n' "$fsck_output" | awk '
+          /unknown command/ { failed = 1 }
+          /error:/ && !/lock: rpc error: code = Unknown desc = already locked by/ { failed = 1 }
+          /total [0-9]+ directories, [0-9]+ files/ { scans++ }
+          /Total[[:space:]]+entries:[0-9]+[[:space:]]+orphan:0[[:space:]].*[[:space:]]0B$/ {
+            if (scans == 2) clean++
+          }
+          END { exit (failed || scans != 2 || clean != 1) }'; then
+          echo "volume.fsck failed or incomplete for volumes $batch" >&2
+          exit 1
+        fi
+      done
       echo "waiting ${ORPHAN_PROPAGATION_DELAY}s for deleted-byte counts to reach volume.list"
       sleep "$ORPHAN_PROPAGATION_DELAY"
     fi
@@ -278,6 +284,10 @@ spec:
       template:
         spec:
           restartPolicy: Never
+          tolerations:
+            - key: node.kubernetes.io/disk-pressure
+              operator: Exists
+              effect: NoSchedule
           containers:
             - name: vacuum
               image: chrislusf/seaweedfs:4.00
