@@ -14,7 +14,16 @@ KUBECTL="sudo kubectl"
 
 SMTP_USERNAME="${SMTP_USERNAME:-mail.neurodesk@gmail.com}"
 ALERT_TO="${ALERT_TO:-$SMTP_USERNAME}"
-IMAGE_NAME="${IMAGE_NAME:-xnat-platform-monitor:security-digest-20261113}"
+MONITOR="$BASE_DIR/manifests/platform-monitor.yaml"
+SCAN="$BASE_DIR/manifests/platform-security-scan.yaml"
+DEFAULT_IMAGE=$(awk '$1 == "image:" {print $2}' "$MONITOR")
+IMAGE_NAME="${IMAGE_NAME:-$DEFAULT_IMAGE}"
+if [[ ! $DEFAULT_IMAGE =~ ^xnat-platform-monitor:[a-zA-Z0-9_.-]+$ ||
+      $DEFAULT_IMAGE != "$(awk '$1 == "image:" {print $2}' "$SCAN")" ||
+      ! $IMAGE_NAME =~ ^[a-zA-Z0-9_./:-]+$ ]]; then
+    echo "Check the monitor and scanner image references before installing." >&2
+    exit 1
+fi
 
 if docker info >/dev/null 2>&1; then
     DOCKER=(docker)
@@ -45,9 +54,15 @@ fi
 "${DOCKER[@]}" build -t "$IMAGE_NAME" "$BASE_DIR/monitoring/"
 "${DOCKER[@]}" save "$IMAGE_NAME" | sudo k3s ctr images import -
 
-# ── Deploy ──────────────────────────────────────────────────────────
-$KUBECTL apply -f "$BASE_DIR/manifests/platform-monitor.yaml"
-$KUBECTL apply -f "$BASE_DIR/manifests/platform-security-scan.yaml"
+if [[ $IMAGE_NAME != */* ]]; then
+    "$SCRIPT_DIR/restore-local-images.sh" "$IMAGE_NAME"
+fi
+
+# Both CronJobs use the same build, including when IMAGE_NAME is overridden.
+for manifest in "$MONITOR" "$SCAN"; do
+    sed -E "s|^( +image: )xnat-platform-monitor:[^ ]+|\1$IMAGE_NAME|" "$manifest" |
+        $KUBECTL apply -f -
+done
 $KUBECTL -n ais-xnat get cronjob platform-monitor
 
 echo ""
