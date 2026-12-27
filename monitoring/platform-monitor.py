@@ -27,6 +27,7 @@ State lives in STATE_FILE so alerts fire once per problem, not per run.
 import base64
 import json
 import os
+import re
 import smtplib
 import socket
 import ssl
@@ -37,9 +38,11 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 
 import pg8000.native
+from security_scan import security_summary
 
 # ── Configuration ────────────────────────────────────────────────────
 
@@ -1103,6 +1106,96 @@ def check_db_backup():
 
 # ── Alert/recovery/digest emails ─────────────────────────────────────
 
+XNAT_RELEASES_URL = "https://www.xnat.org/download/"
+
+
+def stable_xnat_version(value):
+    """Compare numeric XNAT releases, including four-part security hotfixes."""
+    if not isinstance(value, str) or not re.fullmatch(r"\d+(?:\.\d+){1,3}", value):
+        raise ValueError(f"Unrecognized stable XNAT version: {value!r}")
+    parts = tuple(int(part) for part in value.split("."))
+    return parts + (0,) * (4 - len(parts))
+
+
+class XnatReleaseLinks(HTMLParser):
+    """Read core WAR links from the official download page, excluding plugins/RCs."""
+
+    def __init__(self):
+        super().__init__()
+        self.versions = set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "a":
+            return
+        href = dict(attrs).get("href") or ""
+        # XNAT 1.10+ moved to NrgXnat/xnat; older supported lines use xnat-web.
+        match = re.fullmatch(
+            r"https://github\.com/NrgXnat/(?:xnat|xnat-web)/releases/download/"
+            r"(\d+(?:\.\d+){1,3})/xnat-web-\1\.war", href)
+        if match:
+            self.versions.add(match[1])
+
+
+def check_xnat_updates():
+    """Add release information to the daily email without changing health alerts."""
+    lines = []
+    try:
+        # This endpoint is public; do not mint another authenticated session.
+        _, body = http_get(f"{XNAT_INTERNAL_URL}/xapi/siteConfig/buildInfo", timeout=15)
+        installed = json.loads(body)["version"]
+        lines.append(f"Installed XNAT: {installed}")
+        installed_version = stable_xnat_version(installed)
+        _, body = http_get(XNAT_RELEASES_URL, timeout=15)
+        releases = XnatReleaseLinks()
+        releases.feed(body.decode("utf-8"))
+        if not releases.versions:
+            raise ValueError("No stable XNAT core releases found on the download page")
+
+        def status(version):
+            available = stable_xnat_version(version)
+            if available > installed_version:
+                return "UPDATE AVAILABLE"
+            if available == installed_version:
+                return "up to date"
+            return "installed version is newer than this published release"
+
+        same_line = [version for version in releases.versions
+                     if stable_xnat_version(version)[:2] == installed_version[:2]]
+        line_name = ".".join(str(part) for part in installed_version[:2]) + ".x"
+        if same_line:
+            latest_line = max(same_line, key=stable_xnat_version)
+            lines.append(f"Latest stable in {line_name}: {latest_line} — {status(latest_line)}")
+        else:
+            lines.append(f"Latest stable in {line_name}: not listed on the download page")
+        latest = max(releases.versions, key=stable_xnat_version)
+        lines.append(f"Latest stable overall: {latest} — {status(latest)}")
+        lines.append(f"Checked: {NOW:%Y-%m-%d %H:%M UTC}")
+    except Exception as exc:
+        if not lines:
+            lines.append("Installed XNAT: unknown")
+        lines.append(f"Update status: UNKNOWN (could not check: {exc})")
+    lines.append(f"Downloads and release notes: {XNAT_RELEASES_URL}")
+    digest.append(("XNAT updates", "\n".join(lines)))
+
+
+def check_security_advisories():
+    path = env("SECURITY_REPORT_FILE", "/state/security-report.json")
+    try:
+        with open(path) as source:
+            report = json.load(source)
+        summary = security_summary(report, NOW,
+                                   max_age_hours=int(env("SECURITY_MAX_AGE_HOURS", "30")))
+        status = ("security scan incomplete" if summary.startswith("INCOMPLETE")
+                  else "security actions required" if report["important"] else None)
+    except Exception as exc:
+        summary = (f"CVE status: UNKNOWN — cannot read a current security report: {exc}\n"
+                   "Check the platform-security-scan CronJob in ais-xnat.\n"
+                   "This does not mean that no vulnerabilities exist.")
+        status = "security scan incomplete"
+    digest.append(("Important CVEs", summary))
+    return status
+
+
 def send_email(subject, body):
     msg = EmailMessage()
     msg["From"] = SMTP_USER
@@ -1174,6 +1267,9 @@ def maybe_send_digest():
     if not FORCE_DIGEST:
         if LOCAL_NOW.hour != DIGEST_HOUR or state.get("last_digest_date") == today:
             return
+    # Only fetch upstream release information when the daily email is due.
+    check_xnat_updates()
+    security_status = check_security_advisories()
     lines = [f"Daily platform digest for {today} ({LOCAL_NOW:%H:%M %Z})", ""]
     if issues:
         lines.append("ACTIVE PROBLEMS")
@@ -1184,7 +1280,7 @@ def maybe_send_digest():
             lines.append(issues[key])
             lines.append("")
     else:
-        lines.append("No active problems.")
+        lines.append("No active platform health problems.")
         lines.append("")
     for section, text in digest:
         lines.append(section)
@@ -1194,7 +1290,10 @@ def maybe_send_digest():
     lines.append("--")
     lines.append("If this digest stops arriving, the platform-monitor CronJob itself is broken:")
     lines.append("sudo kubectl -n ais-xnat get jobs | grep platform-monitor")
-    send_email(f"Daily digest — {'PROBLEMS: ' + str(len(issues)) if issues else 'all OK'}",
+    statuses = ([f"PROBLEMS: {len(issues)}"] if issues else [])
+    if security_status:
+        statuses.append(security_status)
+    send_email(f"Daily digest — {', '.join(statuses) if statuses else 'all OK'}",
                "\n".join(lines))
     state["last_digest_date"] = today
 

@@ -14,7 +14,7 @@ KUBECTL="sudo kubectl"
 
 SMTP_USERNAME="${SMTP_USERNAME:-mail.neurodesk@gmail.com}"
 ALERT_TO="${ALERT_TO:-$SMTP_USERNAME}"
-IMAGE_NAME="${IMAGE_NAME:-xnat-platform-monitor:home-storage-20261016}"
+IMAGE_NAME="${IMAGE_NAME:-xnat-platform-monitor:security-digest-20261113}"
 
 if docker info >/dev/null 2>&1; then
     DOCKER=(docker)
@@ -47,6 +47,7 @@ fi
 
 # ── Deploy ──────────────────────────────────────────────────────────
 $KUBECTL apply -f "$BASE_DIR/manifests/platform-monitor.yaml"
+$KUBECTL apply -f "$BASE_DIR/manifests/platform-security-scan.yaml"
 $KUBECTL -n ais-xnat get cronjob platform-monitor
 
 echo ""

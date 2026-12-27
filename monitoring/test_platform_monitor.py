@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -301,6 +302,139 @@ class JupyterHomeStorageTest(unittest.TestCase):
         self.pod["spec"]["nodeName"] = "another-node"
         self.check(0).assert_not_called()
         self.assertEqual(MONITOR.issues, {})
+
+
+class XnatUpdatesTest(unittest.TestCase):
+    def setUp(self):
+        MONITOR.digest = []
+        MONITOR.issues = {}
+        MONITOR.state = {"alerts": {}}
+
+    @staticmethod
+    def release_page(*versions):
+        return "".join(
+            f'<a href="https://github.com/NrgXnat/{repo}/releases/download/'
+            f'{version}/xnat-web-{version}.war">Download</a>'
+            for repo, version in versions).encode()
+
+    def check(self, installed="1.9.3.9", page=None):
+        if page is None:
+            page = self.release_page(("xnat-web", "1.9.3.9"), ("xnat", "1.10.2.1"))
+        with patch.object(MONITOR, "http_get", side_effect=[
+                (200, json.dumps({"version": installed}).encode()), (200, page)]):
+            MONITOR.check_xnat_updates()
+        return MONITOR.digest[-1][1]
+
+    def test_current_maintenance_line_and_newer_release_line(self):
+        summary = self.check()
+        self.assertIn("Installed XNAT: 1.9.3.9", summary)
+        self.assertIn("Latest stable in 1.9.x: 1.9.3.9 — up to date", summary)
+        self.assertIn("Latest stable overall: 1.10.2.1 — UPDATE AVAILABLE", summary)
+        self.assertEqual(MONITOR.issues, {})
+
+    def test_four_part_hotfix_and_numeric_ordering(self):
+        summary = self.check("1.9.3", self.release_page(
+            ("xnat-web", "1.9.3.9"), ("xnat-web", "1.9.3.10")))
+        self.assertIn("Latest stable in 1.9.x: 1.9.3.10 — UPDATE AVAILABLE", summary)
+
+    def test_current_overall_release(self):
+        summary = self.check("1.10.2.1")
+        self.assertIn("Latest stable overall: 1.10.2.1 — up to date", summary)
+        self.assertNotIn("UPDATE AVAILABLE", summary)
+
+    def test_does_not_recommend_downgrade(self):
+        summary = self.check("1.10.3")
+        self.assertIn("installed version is newer", summary)
+        self.assertNotIn("UPDATE AVAILABLE", summary)
+
+    def test_unlisted_maintenance_line_is_not_claimed_current(self):
+        summary = self.check("1.8.10.6")
+        self.assertIn("Latest stable in 1.8.x: not listed", summary)
+
+    def test_prereleases_plugins_and_unrelated_links_are_excluded(self):
+        page = self.release_page(
+            ("xnat-web", "1.9.3.9"), ("xnat", "1.10.3-rc1"))
+        page += (b'<a href="https://github.com/other/xnat/releases/download/99.0/'
+                 b'xnat-web-99.0.war">Other</a>'
+                 b'<a href="https://github.com/NrgXnat/container-service/releases/download/'
+                 b'99.0/container-service-99.0.jar">Plugin</a>')
+        summary = self.check(page=page)
+        self.assertIn("Latest stable overall: 1.9.3.9 — up to date", summary)
+
+    def test_empty_or_malformed_release_feed_is_unknown(self):
+        for page in (b"", b"<html>maintenance</html>"):
+            with self.subTest(page=page):
+                summary = self.check(page=page)
+                self.assertIn("Installed XNAT: 1.9.3.9", summary)
+                self.assertIn("Update status: UNKNOWN", summary)
+                self.assertNotIn("up to date", summary)
+
+    def test_network_errors_do_not_break_digest_or_health(self):
+        for responses in ([TimeoutError("offline")], [
+                (200, b'{"version":"1.9.3.9"}'), TimeoutError("offline")]):
+            with self.subTest(responses=responses), patch.object(
+                    MONITOR, "http_get", side_effect=responses):
+                MONITOR.check_xnat_updates()
+                self.assertIn("Update status: UNKNOWN", MONITOR.digest[-1][1])
+                self.assertEqual(MONITOR.issues, {})
+
+    def test_unrecognized_installed_version_is_unknown(self):
+        for version in (None, "", "1.10.3-SNAPSHOT", "not-a-version"):
+            with self.subTest(version=version):
+                summary = self.check(installed=version)
+                self.assertIn("Update status: UNKNOWN", summary)
+                self.assertNotIn("up to date", summary)
+
+    def test_digest_contains_update_section_and_only_checks_once_daily(self):
+        with patch.object(MONITOR, "FORCE_DIGEST", False), \
+                patch.object(MONITOR, "DIGEST_HOUR", MONITOR.LOCAL_NOW.hour), \
+                patch.object(MONITOR, "http_get", side_effect=[
+                    (200, b'{"version":"1.9.3.9"}'),
+                    (200, self.release_page(("xnat", "1.10.2.1")))]) as get, \
+                patch.object(MONITOR, "send_email") as send:
+            MONITOR.maybe_send_digest()
+            self.assertIn("XNAT updates\n", send.call_args.args[1])
+            self.assertIn("1.10.2.1 — UPDATE AVAILABLE", send.call_args.args[1])
+            MONITOR.maybe_send_digest()
+            self.assertEqual(get.call_count, 2)
+            send.assert_called_once()
+
+    def test_no_upstream_lookup_outside_digest_hour(self):
+        with patch.object(MONITOR, "FORCE_DIGEST", False), \
+                patch.object(MONITOR, "DIGEST_HOUR", (MONITOR.LOCAL_NOW.hour + 1) % 24), \
+                patch.object(MONITOR, "http_get") as get, \
+                patch.object(MONITOR, "send_email") as send:
+            MONITOR.maybe_send_digest()
+            get.assert_not_called()
+            send.assert_not_called()
+
+
+class SecurityEmailTest(unittest.TestCase):
+    def setUp(self):
+        MONITOR.digest = []
+        MONITOR.issues = {}
+        MONITOR.state = {"alerts": {}}
+
+    def test_missing_or_corrupt_report_does_not_break_digest(self):
+        with patch.object(MONITOR, "FORCE_DIGEST", True), \
+                patch.object(MONITOR, "check_xnat_updates"), \
+                patch.object(MONITOR, "send_email") as send, \
+                patch("builtins.open", side_effect=FileNotFoundError("missing")):
+            MONITOR.maybe_send_digest()
+        subject, body = send.call_args.args
+        self.assertIn("security scan incomplete", subject)
+        self.assertNotIn("all OK", subject)
+        self.assertIn("Important CVEs", body)
+        self.assertIn("CVE status: UNKNOWN", body)
+
+    def test_security_actions_appear_in_subject(self):
+        with patch.object(MONITOR, "FORCE_DIGEST", True), \
+                patch.object(MONITOR, "check_xnat_updates"), \
+                patch.object(MONITOR, "check_security_advisories", return_value="security actions required"), \
+                patch.object(MONITOR, "send_email") as send:
+            MONITOR.maybe_send_digest()
+        self.assertIn("security actions required", send.call_args.args[0])
+        self.assertNotIn("all OK", send.call_args.args[0])
 
 
 if __name__ == "__main__":

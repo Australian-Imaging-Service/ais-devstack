@@ -5,7 +5,8 @@
 # access requests, edge ingest heartbeats/routing failures, and stuck ingest
 # staging. Emails alerts for new problems,
 # recovery notices when they clear, 24h re-alerts while they persist, and a
-# daily digest (dead-man's switch) to the address in the
+# daily digest (dead-man's switch), including installed and latest stable XNAT
+# versions from the official download page, to the address in the
 # platform-monitor-smtp secret.
 #
 # Install/update (builds the image and creates the SMTP secret):
@@ -73,7 +74,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: monitor
-              image: xnat-platform-monitor:home-storage-20261016
+              image: xnat-platform-monitor:security-digest-20261113
               imagePullPolicy: IfNotPresent
               env:
                 - name: NODE_NAME
