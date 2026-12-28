@@ -20,8 +20,9 @@ platform health alerts. Update availability is informational; upgrades remain
 manual and require checking release notes and plugin compatibility.
 
 Run tests with `python3 -m unittest discover -s monitoring -p 'test_*.py'`.
-Install or update the monitor with `./scripts/install-platform-monitor.sh`;
-this builds/imports the image and applies `manifests/platform-monitor.yaml`.
+Run `./scripts/install-platform-monitor.sh` to install or update the monitor and
+security scanner. The installer builds, imports and pins the shared local image,
+then applies `manifests/platform-monitor.yaml` and `manifests/platform-security-scan.yaml`.
 It preserves the existing SMTP secret unless `SMTP_PASSWORD` is supplied.
 
 ## Important CVEs
