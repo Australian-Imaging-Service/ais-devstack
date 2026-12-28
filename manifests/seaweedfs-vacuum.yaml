@@ -220,10 +220,11 @@ data:
           continue
         fi
 
-        after_deleted=0
-        after_size=0
         verify_attempt=1
         while [ "$verify_attempt" -le "$VERIFY_ATTEMPTS" ]; do
+          # Forget the previous reading, so a failed one can never justify a skip.
+          after_deleted=0
+          after_size=0
           if ! after=$(echo volume.list | weed_shell); then
             echo "volume.list verification for volume $id failed or exceeded ${SHELL_TIMEOUT}s" >&2
             if [ "$verify_attempt" -lt "$VERIFY_ATTEMPTS" ]; then
@@ -259,7 +260,7 @@ data:
         fi
         # An upload can fill a selected volume before its turn, leaving too
         # little garbage for the master to act on. Skip it only if it has grown
-        # since selection and the last of all the readings above still shows
+        # since selection and the final reading above succeeded and still shows
         # negligible garbage. Without growth, assume a stuck guard and fail.
         if awk -v b="$before_size" -v d="$after_deleted" -v s="$after_size" -v r="$COMMAND_RATIO" \
              'BEGIN { exit !(s > b && d > 0 && d <= s * r) }'; then
