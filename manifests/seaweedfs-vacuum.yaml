@@ -199,6 +199,7 @@ data:
       set -- $before_state
       before_revision=$1
       before_deleted=$2
+      before_size=$3
       command_attempt=1
       compacted=0
       skipped=0
@@ -219,6 +220,8 @@ data:
           continue
         fi
 
+        after_deleted=0
+        after_size=0
         verify_attempt=1
         while [ "$verify_attempt" -le "$VERIFY_ATTEMPTS" ]; do
           if ! after=$(echo volume.list | weed_shell); then
@@ -244,16 +247,6 @@ data:
             compacted_count=$((compacted_count + 1))
             break
           fi
-          # An upload can fill a selected volume before its turn, leaving too
-          # little garbage for the master to act on. Nothing is stuck and there
-          # is nothing worth reclaiming, so leave it for a later run.
-          if awk -v d="$after_deleted" -v s="$after_size" -v r="$COMMAND_RATIO" \
-               'BEGIN { exit !(s > 0 && d <= s * r) }'; then
-            echo "skipping volume $id: new data left only $after_deleted deleted of $after_size bytes"
-            skipped=1
-            skipped_count=$((skipped_count + 1))
-            break
-          fi
           if [ "$verify_attempt" -lt "$VERIFY_ATTEMPTS" ]; then
             echo "volume $id revision still $after_revision; retrying verification in ${VERIFY_DELAY}s (${verify_attempt}/${VERIFY_ATTEMPTS})"
             sleep "$VERIFY_DELAY"
@@ -261,7 +254,18 @@ data:
           verify_attempt=$((verify_attempt + 1))
         done
 
-        if [ "$compacted" -eq 1 ] || [ "$skipped" -eq 1 ]; then
+        if [ "$compacted" -eq 1 ]; then
+          break
+        fi
+        # An upload can fill a selected volume before its turn, leaving too
+        # little garbage for the master to act on. Skip it only if it has grown
+        # since selection and the last of all the readings above still shows
+        # negligible garbage. Without growth, assume a stuck guard and fail.
+        if awk -v b="$before_size" -v d="$after_deleted" -v s="$after_size" -v r="$COMMAND_RATIO" \
+             'BEGIN { exit !(s > b && d > 0 && d <= s * r) }'; then
+          echo "skipping volume $id: grew from $before_size to $after_size bytes, only $after_deleted deleted"
+          skipped=1
+          skipped_count=$((skipped_count + 1))
           break
         fi
         if [ "$command_attempt" -lt "$COMMAND_ATTEMPTS" ]; then

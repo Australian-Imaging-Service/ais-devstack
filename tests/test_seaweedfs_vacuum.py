@@ -58,8 +58,8 @@ echo "$DIAGNOSTIC"
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(len(commands), 1)
 
-    def run_compaction(self, refilled):
-        """Volume 1 never compacts; volume 2 compacts normally."""
+    def run_compaction(self, size_before, size_after, stale_reads=99):
+        """Volume 1 grows, compacting only after stale_reads readings; volume 2 compacts."""
         manifest = Path(__file__).resolve().parents[1] / "manifests/seaweedfs-vacuum.yaml"
         script = textwrap.dedent(manifest.read_text().split("  vacuum.sh: |\n")[1].split("\n---")[0])
         with tempfile.TemporaryDirectory() as tmp:
@@ -67,10 +67,14 @@ echo "$DIAGNOSTIC"
             weed.write_text("""#!/bin/sh
 read first
 if [ "$first" = volume.list ]; then
-    size1=1000; rev2=4; del2=900
-    [ -f "$DIR/tried1" ] && size1=$SIZE_AFTER
+    size1=$SIZE_BEFORE; rev1=4; rev2=4; del2=900
+    if [ -f "$DIR/tried1" ]; then
+        size1=$SIZE_AFTER
+        echo x >> "$DIR/reads"
+        [ $(wc -l < "$DIR/reads") -le "$STALE_READS" ] || rev1=5
+    fi
     [ -f "$DIR/done2" ] && rev2=5 && del2=0
-    echo "volume id:1 size:$size1 deleted_byte_count:942 compact_revision:4"
+    echo "volume id:1 size:$size1 deleted_byte_count:$DELETED compact_revision:$rev1"
     echo "volume id:2 size:1000 deleted_byte_count:$del2 compact_revision:$rev2"
     exit
 fi
@@ -82,21 +86,31 @@ esac
 """)
             weed.chmod(0o700)
             env = dict(PATH=tmp + ":" + os.environ["PATH"], DIR=tmp,
-                       SIZE_AFTER="280528936" if refilled else "1000",
+                       SIZE_BEFORE=str(size_before), SIZE_AFTER=str(size_after),
+                       STALE_READS=str(stale_reads), DELETED="70000000",
                        SEAWEEDFS_SKIP_ORPHAN_FSCK="1", VACUUM_VERIFY_DELAY_SECONDS="0",
                        VACUUM_VERIFY_ATTEMPTS="2")
             result = subprocess.run(["sh"], input=script, env=env, capture_output=True, text=True)
             return result, (Path(tmp) / "tries").read_text().count("x"), (Path(tmp) / "done2").exists()
 
     def test_volume_refilled_by_upload_is_skipped(self):
-        result, tries, second_done = self.run_compaction(refilled=True)
+        result, tries, second_done = self.run_compaction(100000000, 90000000000)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("skipping volume 1: new data left only 942 deleted of 280528936 bytes", result.stdout)
+        self.assertIn("skipping volume 1: grew from 100000000 to 90000000000 bytes", result.stdout)
         self.assertIn("verified 1 compacted volume(s); skipped 1 refilled", result.stdout)
         self.assertEqual((tries, second_done), (1, True))
 
     def test_stuck_vacuum_still_fails(self):
-        result, tries, second_done = self.run_compaction(refilled=False)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("volume 1 was not compacted", result.stderr)
-        self.assertEqual((tries, second_done), (3, False))
+        # Unchanged; grown but with real garbage left; negligible garbage without growth.
+        for sizes in ((100000000, 100000000), (100000000, 200000000), (90000000000, 90000000000)):
+            with self.subTest(sizes=sizes):
+                result, tries, second_done = self.run_compaction(*sizes)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("volume 1 was not compacted", result.stderr)
+                self.assertEqual((tries, second_done), (3, False))
+
+    def test_late_compaction_is_not_skipped(self):
+        result, tries, _ = self.run_compaction(100000000, 90000000000, stale_reads=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("verified 2 compacted volume(s); skipped 0 refilled", result.stdout)
+        self.assertEqual(tries, 1)
