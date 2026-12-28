@@ -136,8 +136,11 @@ docker build -t "$IMAGE_NAME" "$BASE_DIR/archiver/"
 
 # For k3s, import the image directly
 echo "Importing image into k3s..."
+set -o pipefail
 docker save "$IMAGE_NAME" | sudo k3s ctr images import -
-check_status $?
+if [[ $IMAGE_NAME != */* ]]; then
+    "$SCRIPT_DIR/restore-local-images.sh" "$IMAGE_NAME"
+fi
 
 # ── Step 4: Build FUSE mount image ────────────────────────────────
 echo -e "${BLUE}[Step 3/5] Building GCS FUSE mount image...${NC}"
@@ -146,7 +149,7 @@ docker build -t xnat-gcsfuse:latest "$BASE_DIR/gcsfuse/"
 
 echo "Importing image into k3s..."
 docker save xnat-gcsfuse:latest | sudo k3s ctr images import -
-check_status $?
+"$SCRIPT_DIR/restore-local-images.sh" xnat-gcsfuse:latest
 
 # ── Step 5: Deploy CronJob and FUSE mount ─────────────────────────
 echo -e "${BLUE}[Step 4/5] Deploying archiver CronJob and GCS FUSE mount...${NC}"
