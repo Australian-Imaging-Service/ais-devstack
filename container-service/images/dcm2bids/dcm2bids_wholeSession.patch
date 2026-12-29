@@ -4,12 +4,21 @@
  from nipype.interfaces.dcm2nii import Dcm2nii
  from collections import OrderedDict
  import requests.packages.urllib3
-+from ais_bidsmap import assign_names, complete_sidecar, output_names, subject_label
++from ais_bidsmap import assign_names, complete_sidecar, output_names, subject_label, upload_address
 +from ais_reface import is_reference, is_refaced, is_structural, reface_scan, refacing_required
  requests.packages.urllib3.disable_warnings()
  
  
-@@ -185,8 +187,11 @@
+@@ -127,6 +129,8 @@
+     os.mkdir(bidsdir)
+ 
+ # Set up session
++# Before any request that carries the credentials
++host = upload_address(host, lambda url: requests.get(url, verify=False, allow_redirects=False, timeout=60))
+ sess = requests.Session()
+ sess.verify = False
+ sess.auth = (args.user, args.password)
+@@ -185,8 +189,11 @@
      for mapentry in bidsmaptoadd:
          if mapentry not in bidsmaplist:
              bidsmaplist.append(mapentry)
@@ -22,7 +31,7 @@
  
  print "Get project BIDS map if one exists"
  r = sess.get(host + "/data/projects/%s/config/bids/bidsmap" % project, params={"contents": True})
-@@ -195,25 +200,47 @@
+@@ -195,25 +202,47 @@
      for mapentry in bidsmaptoadd:
          if mapentry not in bidsmaplist:
              bidsmaplist.append(mapentry)
@@ -82,7 +91,7 @@
      print
      print 'Beginning process for scan %s.' % scanid
      os.chdir(builddir)
-@@ -221,32 +248,12 @@
+@@ -221,32 +250,12 @@
      print 'Assigning BIDS name for scan %s.' % scanid
  
      # BIDS subject name
@@ -119,7 +128,7 @@
  
      # Get scan resources
      print "Get scan resources for scan %s." % scanid
-@@ -259,6 +266,12 @@
+@@ -259,6 +268,12 @@
      hasNifti = any([res["label"] == "NIFTI" for res in scanResources])  # Store this for later
      if hasNifti and not overwrite:
          print "Scan %s has a preexisting NIFTI resource, and I am running with overwrite=False. Skipping." % scanid
@@ -132,7 +141,7 @@
          continue
  
      dicomResourceList = [res for res in scanResources if res["label"] == "DICOM"]
-@@ -493,55 +506,41 @@
+@@ -493,55 +508,41 @@
          if "nii" in f:
              os.rename(os.path.join(scanBidsDir, f), os.path.join(scanImgDir, f))
  
@@ -222,7 +231,7 @@
  
      ##########
      # Upload results
-@@ -718,3 +717,12 @@
+@@ -718,3 +719,12 @@
  
  # All done
  print 'All done with session-level metadata.'

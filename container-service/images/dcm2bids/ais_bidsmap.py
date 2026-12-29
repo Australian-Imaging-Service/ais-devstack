@@ -132,3 +132,21 @@ def complete_sidecar(name, sidecar):
     for key in missing:
         sidecar[key] = required[key]
     return bool(missing)
+
+
+def upload_address(host, get):
+    """The https address of a server that redirects http requests there.
+
+    XNAT hands its containers its http address. A proxy may answer an upload
+    with the redirect and close the connection before the file has been sent,
+    so the redirect is resolved once, before anything is uploaded.
+    """
+    if not host.startswith('http://'):
+        return host
+    secure = 'https://' + host[len('http://'):]
+    try:
+        location = get(host + '/').headers.get('Location', '')
+    except IOError as error:  # includes every requests exception
+        print('Could not check %s for a redirect: %s' % (host, error))
+        return host
+    return secure if location == secure or location.startswith(secure + '/') else host

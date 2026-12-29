@@ -5,7 +5,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'container-service/images/dcm2bids'))
-from ais_bidsmap import assign_names, complete_sidecar, output_names, subject_label  # noqa: E402
+from ais_bidsmap import assign_names, complete_sidecar, output_names, subject_label, upload_address  # noqa: E402
 
 BIDSMAP = ROOT / 'container-service/bidsmap'
 SITE = json.loads((BIDSMAP / 'site-bidsmap.json').read_text())
@@ -107,6 +107,28 @@ class MapTests(unittest.TestCase):
         self.assertEqual(subject_label('sub_01-a'), 'sub01a')
         with self.assertRaises(ValueError):
             subject_label('__')
+
+    def test_upload_address_follows_only_a_redirect_to_https(self):
+        class Answer:
+            def __init__(self, location):
+                self.headers = {'Location': location} if location else {}
+
+        asked = []
+
+        def address(host, location):
+            return upload_address(host, lambda url: asked.append(url) or Answer(location))
+
+        self.assertEqual(address('http://x.org', 'https://x.org/'), 'https://x.org')
+        self.assertEqual(asked, ['http://x.org/'])
+        for location in (None, 'http://x.org/app/template/Login.vm', 'https://other.org/', 'https://x.org.other.net/'):
+            self.assertEqual(address('http://x.org', location), 'http://x.org', location)
+        del asked[:]
+        self.assertEqual(address('https://x.org', None), 'https://x.org')
+        self.assertEqual(asked, [])
+
+        def unreachable(url):
+            raise IOError('refused')
+        self.assertEqual(upload_address('http://x.org', unreachable), 'http://x.org')
 
 
 if __name__ == '__main__':

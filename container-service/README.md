@@ -16,7 +16,7 @@ The installer loads:
 - `commands/xnat2bids-setup.json` - setup command that converts an XNAT session
   with scan-level `NIFTI` resources and `BIDS` JSON sidecar resources into a
   BIDS directory.
-- `commands/dcm2bids-session.json` - local `xnat/dcm2bids-session:1.5.1-ais.4`
+- `commands/dcm2bids-session.json` - local `xnat/dcm2bids-session:1.5.1-ais.5`
   converter. It converts scan-level `DICOM` resources into scan-level `NIFTI`
   resources and `BIDS` JSON sidecars using the site or project BIDS map. Build
   it before installing the commands with `./scripts/build-dcm2bids-image.sh`.
