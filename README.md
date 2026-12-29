@@ -372,7 +372,7 @@ kubectl -n ais-xnat logs xnat-web-0-postgresql-0
 Plugins in the `plugins/` directory are automatically copied to the NFS server during installation.
 
 **Pre-installed plugins:**
-- `container-service-3.7.2-uq-fat.jar` - Container service plugin
+- `container-service-3.9.0-uq-fat.jar` - Container service plugin
 
 **To add more plugins:**
 

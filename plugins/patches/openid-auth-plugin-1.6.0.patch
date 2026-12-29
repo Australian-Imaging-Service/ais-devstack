@@ -1,0 +1,61 @@
+diff --git a/src/main/java/au/edu/qcif/xnat/auth/openid/OpenIdConnectUserDetails.java b/src/main/java/au/edu/qcif/xnat/auth/openid/OpenIdConnectUserDetails.java
+index 0979966..3fb2add 100644
+--- a/src/main/java/au/edu/qcif/xnat/auth/openid/OpenIdConnectUserDetails.java
++++ b/src/main/java/au/edu/qcif/xnat/auth/openid/OpenIdConnectUserDetails.java
+@@ -58,6 +58,18 @@ public class OpenIdConnectUserDetails extends XDATUser {
+     }
+ 
+     public String getFieldValue(String fieldName) {
++        // AIS patch: [email_prefix] is the part of the email address before the "@"
++        // (the SUNet ID at Stanford). this.email is not set yet when the pattern resolves.
++        if ("email_prefix".equals(fieldName)) {
++            Object address = openIdUserInfo == null ? null : openIdUserInfo.get("email");
++            if (address == null && openIdUserInfo != null) {
++                address = openIdUserInfo.get("mail");
++            }
++            final String text = address == null ? "" : address.toString();
++            final int at = text.indexOf('@');
++            return at > 0 ? text.substring(0, at) : null;
++        }
++
+         String value = null;
+         try {
+             Field field = this.getClass().getDeclaredField(fieldName);
+diff --git a/src/test/java/au/edu/qcif/xnat/auth/openid/OpenIdConnectUserDetailsTest.java b/src/test/java/au/edu/qcif/xnat/auth/openid/OpenIdConnectUserDetailsTest.java
+index 001745f..b507979 100644
+--- a/src/test/java/au/edu/qcif/xnat/auth/openid/OpenIdConnectUserDetailsTest.java
++++ b/src/test/java/au/edu/qcif/xnat/auth/openid/OpenIdConnectUserDetailsTest.java
+@@ -61,6 +61,33 @@ public class OpenIdConnectUserDetailsTest {
+         assertEquals("jdoe@example.org", build().getUsername());
+     }
+ 
++    @Test
++    public void emailPrefixIsThePartBeforeTheAt() {
++        mapProperty(USERNAME_PATTERN, "[email_prefix]");
++        userInfo.put("email", "jdoe@example.org");
++        assertEquals("jdoe", build().getUsername());
++    }
++
++    @Test
++    public void emailPrefixFallsBackToMailClaim() {
++        mapProperty(USERNAME_PATTERN, "[email_prefix]");
++        userInfo.put("mail", "jdoe@example.org");
++        assertEquals("jdoe", build().getUsername());
++    }
++
++    @Test(expected = IllegalArgumentException.class)
++    public void emailPrefixWithoutAnEmailIsRefused() {
++        mapProperty(USERNAME_PATTERN, "[email_prefix]");
++        build();
++    }
++
++    @Test(expected = IllegalArgumentException.class)
++    public void emailPrefixThatIsEmptyIsRefused() {
++        mapProperty(USERNAME_PATTERN, "[email_prefix]");
++        userInfo.put("email", "@example.org");
++        build();
++    }
++
+     @Test
+     public void missingClaimInUsernamePatternThrows() {
+         mapProperty(USERNAME_PATTERN, "[providerId]_[employeeId]");

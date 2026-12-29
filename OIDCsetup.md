@@ -99,7 +99,7 @@ VALUES
 
 ## Plugin Patch
 
-The standard `openid-auth-plugin-1.4.1-xpl.jar` does not support extracting the email prefix as a username. We patched the `OpenIdConnectUserDetails` class to add a custom `[email_prefix]` token.
+The standard `openid-auth-plugin-1.6.0-xpl.jar` does not support extracting the email prefix as a username. We patched the `OpenIdConnectUserDetails` class to add a custom `[email_prefix]` token.
 
 ### Why the patch is needed
 
@@ -117,54 +117,9 @@ The patch adds an `email_prefix` virtual claim that extracts the local part of t
 
 ### Patch details
 
-**Modified file:** `plugins/patches/OpenIdConnectUserDetails.java`
+`plugins/patches/openid-auth-plugin-1.6.0.patch` handles `email_prefix` in `getFieldValue` of `OpenIdConnectUserDetails`. If the provider returns no usable email address, sign-in is refused. The patched JAR is `plugins/openid-auth-plugin-1.6.0-xpl.jar`; at runtime XNAT loads it from the shared plugins folder. To rebuild it, see `plugins/patches/README.md`.
 
-**Change:** Added `email_prefix` handling to the `getFieldValue` method:
-
-```java
-if ("email_prefix".equals(fieldName)) {
-    String emailVal = null;
-    if (this.openIdUserInfo != null) {
-        emailVal = this.openIdUserInfo.get("email");
-    }
-    if (emailVal != null && emailVal.contains("@")) {
-        return emailVal.substring(0, emailVal.indexOf("@"));
-    }
-    return emailVal;
-}
-```
-
-### Patched JAR location
-
-- **Repo:** `plugins/openid-auth-plugin-1.4.1-xpl.jar` (patched version)
-- **NFS (runtime):** Copied to NFS server at `/exports/xnat/plugins/` during install
-- **Source:** `plugins/patches/OpenIdConnectUserDetails.java`
-
-### Rebuilding the patch
-
-If the plugin JAR needs to be updated or re-patched:
-
-```bash
-# 1. Extract and compile the patched class inside the XNAT pod
-kubectl -n ais-xnat exec xnat-web-0 -c xnat-web -- bash -c '
-  mkdir -p /tmp/patch/au/edu/qcif/xnat/auth/openid
-  cp <source> /tmp/patch/au/edu/qcif/xnat/auth/openid/OpenIdConnectUserDetails.java
-  cd /tmp/patch
-  CP="/usr/local/tomcat/webapps/ROOT/WEB-INF/lib/*"
-  /opt/java/openjdk/bin/javac -cp "$CP" -source 1.8 -target 1.8 \
-    au/edu/qcif/xnat/auth/openid/OpenIdConnectUserDetails.java
-  cp /usr/local/tomcat/webapps/ROOT/WEB-INF/lib/openid-auth-plugin-1.4.1-xpl.jar /tmp/patched.jar
-  jar uf /tmp/patched.jar au/edu/qcif/xnat/auth/openid/OpenIdConnectUserDetails.class
-'
-
-# 2. Copy patched JAR to NFS server
-kubectl -n ais-xnat cp xnat-web-0:/tmp/patched.jar /tmp/patched.jar -c xnat-web
-kubectl -n storage cp /tmp/patched.jar \
-  $(kubectl -n storage get pods -l app=nfs-server -o name | cut -d/ -f2):/exports/xnat/plugins/openid-auth-plugin-1.4.1-xpl.jar
-
-# 3. Restart XNAT to load the new JAR
-kubectl -n ais-xnat delete pod xnat-web-0
-```
+Version 1.6.0 refuses to create an account when the username already exists but isn't linked to this provider. Existing links keep working.
 
 ## Stanford OIDC Endpoints
 
