@@ -452,10 +452,33 @@ def xnat_logout(cookie):
 
 
 def check_container_service(cookie):
-    status, body = http_get(f"{XNAT_INTERNAL_URL}/xapi/docker/server",
-                            headers=cookie, timeout=30)
-    info = json.loads(body)
-    if info.get("ping") is not True:
+    try:
+        status, body = http_get(f"{XNAT_INTERNAL_URL}/xapi/docker/server",
+                                headers=cookie, timeout=30)
+    except urllib.error.HTTPError as exc:
+        try:
+            raw = exc.read() or b""
+        except Exception:
+            raw = b""
+        finally:
+            exc.close()
+        detail = " ".join(raw.decode("utf-8", errors="replace").split())[:300]
+        suffix = (f": {detail}" if detail
+                  else f" {exc.reason}" if exc.reason else "")
+        add_issue(
+            "container-service",
+            f"Container Service Docker server check returned HTTP {exc.code}{suffix}")
+        return
+    try:
+        info = json.loads(body)
+    except ValueError as exc:
+        snippet = " ".join(body.decode("utf-8", errors="replace").split())[:300]
+        add_issue(
+            "container-service",
+            f"Container Service Docker server check returned invalid JSON "
+            f"(HTTP {status}): {snippet or exc}")
+        return
+    if not isinstance(info, dict) or info.get("ping") is not True:
         add_issue("container-service",
                   f"Container Service Docker ping failed: {json.dumps(info)[:300]}")
 

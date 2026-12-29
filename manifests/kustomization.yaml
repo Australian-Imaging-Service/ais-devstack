@@ -39,7 +39,7 @@ patches:
                     name: init
                     readOnly: true
                     subPath: init.sh
-                  - mountPath: /var/run/docker.sock
+                  - mountPath: /run/docker-xnat
                     name: docker-sock
             initContainers:
               - name: home-init
@@ -81,5 +81,5 @@ patches:
                       path: init.sh
               - name: docker-sock
                 hostPath:
-                  path: /var/run/docker.sock
-                  type: Socket
+                  path: /run/docker-xnat
+                  type: Directory

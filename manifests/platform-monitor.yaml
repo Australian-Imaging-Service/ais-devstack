@@ -74,7 +74,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: monitor
-              image: xnat-platform-monitor:security-digest-20261229
+              image: xnat-platform-monitor:ingest-conflicts-20261229
               imagePullPolicy: IfNotPresent
               env:
                 - name: NODE_NAME
