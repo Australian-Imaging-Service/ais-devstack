@@ -19,6 +19,11 @@ xnat-web:
 
   replicaCount: 1
 
+  # 1.9.3.10 fixes a takeover of the site by visitors without an account.
+  # The chart default (1.9.3.1) is vulnerable, so never leave this unset.
+  image:
+    tag: "1.9.3.10"
+
   ingress:
     enabled: true
     annotations:
