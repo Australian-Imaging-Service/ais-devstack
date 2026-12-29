@@ -33,6 +33,7 @@ import socket
 import ssl
 import sys
 import traceback
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -877,29 +878,56 @@ def check_ingest_backlog():
                   f"Check the xnat-upload/xnat-ingest-upload pod logs.")
 
 
-def check_ingest_conflicts():
-    # xnat-ingest-upload holds a session here when a staged file differs from the
-    # copy in XNAT at the same path and size. Nothing expires these sessions.
-    root = f"{INGEST_BUCKET}/conflicts"
-    try:
-        stamps = [e for e in filer_ls(f"{root}/") if filer_is_dir(e)]
-    except urllib.error.HTTPError as exc:
-        if exc.code != 404:
+CONFLICT_SCAN_SECONDS = 60
+
+
+def filer_dirs(path, deadline):
+    """Every directory directly below path; a missing path has none."""
+    last = ""
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"ran out of time listing {path}")
+        query = urllib.parse.urlencode({"limit": 1000, "lastFileName": last})
+        req = urllib.request.Request(f"{FILER_URL}{urllib.parse.quote(path)}/?{query}",
+                                     headers={"Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=min(30, remaining)) as resp:
+                entries = json.load(resp).get("Entries") or []
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return
             raise
-        stamps = []
-    held = sorted(
-        entry["FullPath"].removeprefix(INGEST_BUCKET + "/")
-        for stamp in stamps
-        for entry in filer_ls(stamp["FullPath"].rstrip("/") + "/")
-        if filer_is_dir(entry) and filer_subtree_has_files(entry["FullPath"])
-    )
-    digest.append(("Ingest conflicts", f"{len(held)} held"))
-    if held:
-        more = f"\n...and {len(held) - 10} more" if len(held) > 10 else ""
-        add_issue("ingest-conflicts",
-                  f"{len(held)} session(s) contain files that differ from XNAT at the "
-                  f"same size. XNAT was not changed:\n" + "\n".join(held[:10]) + more +
-                  "\nSee 'Same-size corrections' in ais-edge docs/components/xnat-ingest.md.")
+        yield from (e["FullPath"] for e in entries if filer_is_dir(e))
+        if len(entries) < 1000:
+            return
+        last = entries[-1]["FullPath"].rsplit("/", 1)[-1]
+
+
+def check_ingest_conflicts():
+    # xnat-ingest-upload holds a session in conflicts/<stamp>/<session>/ when a
+    # staged file differs from the copy in XNAT at the same path and size.
+    # Nothing expires these sessions. The directory itself means "held".
+    root = f"{INGEST_BUCKET}/conflicts"
+    deadline = time.monotonic() + CONFLICT_SCAN_SECONDS
+    held = 0
+    try:
+        for stamp in filer_dirs(root, deadline):
+            for path in filer_dirs(stamp, deadline):
+                held += 1
+                add_issue(f"ingest-conflict:{path.removeprefix(root + '/')}",
+                          f"{path.removeprefix(INGEST_BUCKET + '/')} holds files that differ "
+                          "from XNAT at the same size. The importer kept XNAT's copy.\n"
+                          "See 'Same-size corrections' in ais-edge "
+                          "docs/components/xnat-ingest.md.")
+    except Exception:
+        # An incomplete scan must not report known conflicts as resolved.
+        for key, entry in state["alerts"].items():
+            if key.startswith("ingest-conflict:") and key not in issues:
+                add_issue(key, entry.get("summary", "") or "Held session; not rechecked.")
+        digest.append(("Ingest conflicts", "unknown: scan incomplete"))
+        raise
+    digest.append(("Ingest conflicts", f"{held} held"))
 
 
 def check_edge_ingest_health():

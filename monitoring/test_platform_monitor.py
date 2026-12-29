@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -438,45 +439,83 @@ class SecurityEmailTest(unittest.TestCase):
 
 
 class IngestConflictsTest(unittest.TestCase):
-    def check(self, tree):
-        """tree: path below conflicts/ -> entry names; a trailing / marks a directory."""
-        root = f"{MONITOR.INGEST_BUCKET}/conflicts/"
+    """Run the check and the alert lifecycle against a fake filer."""
 
-        def ls(path):
-            names = tree.get(path.removeprefix(root))
+    def setUp(self):
+        self.state = {"alerts": {}}
+
+    def run_monitor(self, tree):
+        """tree: path below conflicts/ -> entry names (trailing / = directory) or an error."""
+        root = f"{MONITOR.INGEST_BUCKET}/conflicts/"
+        parse = MONITOR.urllib.parse
+
+        def urlopen(req, timeout):
+            self.assertGreater(timeout, 0)
+            url = parse.urlparse(req.full_url)
+            query = parse.parse_qs(url.query)
+            path = parse.unquote(url.path)
+            path = path[path.index(root):]
+            names = tree.get(path.removeprefix(root).rstrip("/"))
             if names is None:
                 raise MONITOR.urllib.error.HTTPError(path, 404, "missing", {}, None)
-            return [{"FullPath": path + n.rstrip("/"),
-                     "Mode": 0x80000000 if n.endswith("/") else 0} for n in names]
+            if isinstance(names, Exception):
+                raise names
+            after = query.get("lastFileName", [""])[0]
+            page = [n for n in sorted(names) if n.rstrip("/") > after][:int(query["limit"][0])]
+            entries = [{"FullPath": path + n.rstrip("/"),
+                        "Mode": 0x80000000 if n.endswith("/") else 0} for n in page]
+            return io.BytesIO(json.dumps({"Entries": entries}).encode())
 
-        with patch.object(MONITOR, "filer_ls", side_effect=lambda p: ls(p.rstrip("/") + "/")), \
-                patch.object(MONITOR, "add_issue") as issue, \
-                patch.object(MONITOR, "digest", []) as digest:
-            MONITOR.check_ingest_conflicts()
-        return issue, digest
+        others = [name for name in dir(MONITOR)
+                  if name.startswith("check_") and name != "check_ingest_conflicts"]
+        with patch.multiple(MONITOR, issues={}, events=[], digest=[], state=self.state,
+                            maybe_send_digest=lambda: None, save_state=lambda *a: None,
+                            **{name: lambda: None for name in others}), \
+                patch.object(MONITOR.urllib.request, "urlopen", urlopen), \
+                patch.object(MONITOR, "send_email") as send:
+            MONITOR.main()
+            self.digest = dict(MONITOR.digest)
+        return [call.args for call in send.call_args_list]
 
     def test_no_conflicts_folder_is_healthy(self):
-        issue, digest = self.check({})
-        issue.assert_not_called()
-        self.assertEqual(digest, [("Ingest conflicts", "0 held")])
+        self.assertEqual(self.run_monitor({}), [])
+        self.assertEqual(self.digest, {"Ingest conflicts": "0 held"})
 
-    def test_held_session_is_reported_once_without_its_report_file(self):
-        issue, digest = self.check({
-            "": ["20261229T000000Z/"],
-            "20261229T000000Z/": ["p.s.v/", "p.s.v.differences.json"],
-            "20261229T000000Z/p.s.v/": ["a.dat"],
-        })
-        self.assertEqual(digest, [("Ingest conflicts", "1 held")])
-        issue.assert_called_once()
-        self.assertIn("conflicts/20261229T000000Z/p.s.v\n", issue.call_args.args[1])
+    def test_each_session_alerts_once_and_recovers(self):
+        tree = {"": ["T1/"], "T1": ["a.b.c/", "a.b.c.differences.json"]}
+        (subject, body), = self.run_monitor(tree)
+        self.assertEqual(subject, "ALERT: 1 new")
+        self.assertIn("conflicts/T1/a.b.c holds", body)
+        self.assertEqual(self.run_monitor(tree), [])
+        tree["T1"].append("d.e.f/")
+        (subject, body), = self.run_monitor(tree)
+        self.assertEqual(subject, "ALERT: 1 new")
+        self.assertIn("d.e.f", body)
+        self.assertNotIn("a.b.c", body)
+        (subject, _), = self.run_monitor({"": ["T1/"], "T1": ["d.e.f/"]})
+        self.assertEqual(subject, "RECOVERED: 1 resolved")
 
-    def test_resolved_session_clears(self):
-        issue, _ = self.check({
-            "": ["20261229T000000Z/"],
-            "20261229T000000Z/": ["p.s.v/", "p.s.v.differences.json"],
-            "20261229T000000Z/p.s.v/": [],
-        })
-        issue.assert_not_called()
+    def test_incomplete_scan_does_not_resolve_known_conflicts(self):
+        tree = {"": ["T1/", "T2/"], "T1": ["a.b.c/"], "T2": ["d.e.f/"]}
+        self.run_monitor(tree)
+        for broken in ({**tree, "T1": TimeoutError("slow")}, {"": OSError("down")}):
+            self.state["alerts"].pop("check-error:ingest-conflicts", None)
+            (subject, _), = self.run_monitor(broken)
+            self.assertEqual(subject, "ALERT: 1 new")  # only the failed check
+            self.assertEqual(sum(k.startswith("ingest-conflict:") for k in self.state["alerts"]), 2)
+
+    def test_directory_vanishing_during_the_scan_is_empty(self):
+        self.run_monitor({"": ["T1/", "T2/"], "T2": ["d.e.f/"]})
+        self.assertEqual(self.digest, {"Ingest conflicts": "1 held"})
+
+    def test_listing_is_paginated(self):
+        self.run_monitor({"": [f"S{i:04d}/" for i in range(1001)], "S1000": ["a.b.c/"]})
+        self.assertEqual(self.digest, {"Ingest conflicts": "1 held"})
+
+    def test_scan_stops_when_out_of_time(self):
+        with patch.object(MONITOR, "CONFLICT_SCAN_SECONDS", 0):
+            (_, body), = self.run_monitor({"": ["T1/"]})
+        self.assertIn("ran out of time", body)
 
 
 if __name__ == "__main__":
