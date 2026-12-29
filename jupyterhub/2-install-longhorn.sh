@@ -6,7 +6,7 @@ set -e
 # v1.11.0 has a confirmed instance-manager proxy connection leak that causes
 # unbounded memory growth. Keep this pinned to a tested release containing the
 # permanent fix instead of silently installing whichever chart is newest.
-LONGHORN_VERSION="${LONGHORN_VERSION:-1.12.1}"
+LONGHORN_VERSION="${LONGHORN_VERSION:-1.12.2}"
 
 # Color codes
 GREEN='\033[0;32m'

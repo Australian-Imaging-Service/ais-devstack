@@ -4,34 +4,23 @@
 automountStorageClass:
   create: true
 
-# nodeplugin:
-#   extraVolumes:
-#     - name: etc-cvmfs-default-conf
-#       configMap:
-#         name: cvmfs-csi-default-local
-#     - name: etc-cvmfs-config-d
-#       configMap:
-#         name: cvmfs-csi-config-d
-#     # MicroK8s fix
-#     - name: kubelet-microk8s
-#       hostPath:
-#         path: /var/snap/microk8s/common/var/lib/kubelet
-#         type: Directory
-
-#   # Add to nodeplugin container
-#   plugin:
-#     extraVolumeMounts:
-#       - name: kubelet-microk8s
-#         mountPath: /var/snap/microk8s/common/var/lib/kubelet
-#         mountPropagation: Bidirectional
-
-#   # Add to singlemount container
-#   singlemount:
-#     extraVolumeMounts:
-#       - name: kubelet-microk8s
-#         mountPath: /var/snap/microk8s/common/var/lib/kubelet
-#         mountPropagation: Bidirectional
-
+# Helm replaces lists, so these repeat the chart's defaults and add cvmfs-trace.
+# The chart caps the pod's shared /tmp at 265 MiB and Kubernetes evicts the
+# driver, with every CVMFS mount on the node, when it is exceeded. The trace
+# file grows for hours between wipes, so it needs its own volume.
+nodeplugin:
+  extraVolumes:
+    - name: etc-cvmfs-default-conf
+      configMap:
+        name: cvmfs-csi-default-local
+    - name: etc-cvmfs-config-d
+      configMap:
+        name: cvmfs-csi-config-d
+    - name: etc-cvmfs-default-d
+      configMap:
+        name: cvmfs-csi-default-d
+    - name: cvmfs-trace
+      emptyDir: {}
   automount:
     extraVolumeMounts:
       - name: etc-cvmfs-default-conf
@@ -39,6 +28,11 @@ automountStorageClass:
         subPath: default.local
       - name: etc-cvmfs-config-d
         mountPath: /etc/cvmfs/config.d
+      - name: etc-cvmfs-default-d
+        mountPath: /etc/cvmfs/default.d/90-local.conf
+        subPath: 90-local.conf
+      - name: cvmfs-trace
+        mountPath: /cvmfs-trace
 
 cache:
   local:
@@ -72,7 +66,12 @@ extraConfigMaps:
       CVMFS_TELEMETRY_RATE=30
       CVMFS_TRACEBUFFER=16384
       CVMFS_TRACEBUFFER_THRESHOLD=12000
-      CVMFS_TRACEFILE=/tmp/cvmfs-trace-@fqrn@.log
+      CVMFS_TRACEFILE=/cvmfs-trace/cvmfs-trace-@fqrn@.log
       CVMFS_INFLUX_HOST=cvmfs-metrics.mounts.svc.cluster.local
       CVMFS_INFLUX_PORT=8092
       CVMFS_INFLUX_METRIC_NAME=cvmfs_metrics
+
+  # The chart mounts this key as a file; without it the mount is a directory.
+  cvmfs-csi-default-d:
+    90-local.conf: |
+      # No local overrides

@@ -39,7 +39,7 @@ data:
 
         def wipe_trace_file(self, repo):
             try:
-                cmd = f"kubectl exec -n {NAMESPACE} $(kubectl get pods -n {NAMESPACE} -l app=cvmfs-csi,component=nodeplugin -o name | head -1 | cut -d/ -f2) -c automount -- sh -c 'true > /tmp/cvmfs-trace-{repo}.log'"
+                cmd = f"kubectl exec -n {NAMESPACE} $(kubectl get pods -n {NAMESPACE} -l app=cvmfs-csi,component=nodeplugin -o name | head -1 | cut -d/ -f2) -c automount -- sh -c 'true > /cvmfs-trace/cvmfs-trace-{repo}.log'"
                 subprocess.run(cmd, shell=True, check=True, capture_output=True)
                 print(f"Wiped trace file for {repo}")
                 self.total_flush_count = 0
@@ -49,7 +49,7 @@ data:
 
         def get_trace_file_content(self, repo):
             try:
-                cmd = f"kubectl exec -n {NAMESPACE} $(kubectl get pods -n {NAMESPACE} -l app=cvmfs-csi,component=nodeplugin -o name | head -1 | cut -d/ -f2) -c automount -- cat /tmp/cvmfs-trace-{repo}.log"
+                cmd = f"kubectl exec -n {NAMESPACE} $(kubectl get pods -n {NAMESPACE} -l app=cvmfs-csi,component=nodeplugin -o name | head -1 | cut -d/ -f2) -c automount -- cat /cvmfs-trace/cvmfs-trace-{repo}.log"
                 result = subprocess.run(cmd, shell=True, check=True, capture_output=True, text=True)
                 return result.stdout.strip().split('\n') if result.stdout.strip() else []
             except subprocess.CalledProcessError as e:

@@ -47,7 +47,7 @@ if command -v kubectl &> /dev/null && kubectl get nodes &> /dev/null; then
 else
     echo "Installing k3s WITHOUT Traefik (using nginx ingress instead)..."
     echo "Note: Disabling Traefik to avoid conflicts with nginx ingress controller"
-    curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server" sh -s - --disable=traefik
+    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="v1.35.12+k3s1" INSTALL_K3S_EXEC="server" sh -s - --disable=traefik
 
     # Wait for k3s to be ready
     echo "Waiting for k3s to start..."
@@ -214,6 +214,7 @@ helm repo update
 # Note: Don't use --wait as admission webhook jobs can cause timeouts
 helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
   --namespace ingress-nginx \
+  --version 4.15.1 \
   --create-namespace \
   --set controller.publishService.enabled=true
 
@@ -229,6 +230,7 @@ helm repo update
 
 helm upgrade --install cert-manager jetstack/cert-manager \
   --namespace cert-manager \
+  --version v1.21.4 \
   --create-namespace \
   --set crds.enabled=true
 
