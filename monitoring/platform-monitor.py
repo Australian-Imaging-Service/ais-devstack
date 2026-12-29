@@ -84,7 +84,7 @@ REIMPORT_READY_MAX_MINUTES = int(env("REIMPORT_READY_MAX_MINUTES", "10"))
 REIMPORT_STATE_RESET_ALERT_HOURS = int(env("REIMPORT_STATE_RESET_ALERT_HOURS", "24"))
 
 K8S_NAMESPACES = [ns.strip() for ns in env(
-    "K8S_NAMESPACES", "ais-xnat,xnat-upload,jupyter,seaweedfs,ingress-nginx,cert-manager"
+    "K8S_NAMESPACES", "ais-xnat,xnat-upload,jupyter,seaweedfs,traefik,cert-manager"
 ).split(",") if ns.strip()]
 
 HOST_ROOT = env("HOST_ROOT", "/host")

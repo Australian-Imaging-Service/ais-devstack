@@ -57,6 +57,32 @@ data:
       timeout "$SHELL_TIMEOUT" weed shell -master="$MASTER"
     }
 
+    list_volumes() {
+      raw=$(echo volume.list | weed_shell) || return 1
+      if printf '%s\n' "$raw" | grep -q 'volume id:'; then
+        printf '%s\n' "$raw"
+        return 0
+      fi
+      # SeaweedFS >=4.59 changed volume.list to PascalCase and omitted
+      # CompactRevision; master /vol/status returns all fields including
+      # CompactRevision.
+      if printf '%s\n' "$raw" | grep -q 'volume Id:'; then
+        status=$(timeout "$SHELL_TIMEOUT" wget -qO- "http://${MASTER}/vol/status") || return 1
+        printf '%s' "$status" | tr '}' '\n' | awk '
+          /"Id":[0-9]+/ && /"CompactRevision":[0-9]+/ {
+            id=""; sz=0; del=0; rev=0; ro="false"
+            if (match($0, /"Id":[0-9]+/)) id = substr($0, RSTART+5, RLENGTH-5)
+            if (match($0, /"Size":[0-9]+/)) sz = substr($0, RSTART+7, RLENGTH-7)
+            if (match($0, /"DeletedByteCount":[0-9]+/)) del = substr($0, RSTART+19, RLENGTH-19)
+            if (match($0, /"CompactRevision":[0-9]+/)) rev = substr($0, RSTART+18, RLENGTH-18)
+            if (match($0, /"ReadOnly":true/)) ro = "true"
+            if (id != "") print "volume id:" id " size:" sz " deleted_byte_count:" del " compact_revision:" rev " read_only:" ro
+          }'
+        return 0
+      fi
+      printf '%s\n' "$raw"
+    }
+
     volume_state() {
       snapshot="$1"
       wanted="$2"
@@ -85,7 +111,7 @@ data:
     } | weed_shell
     echo "disabled master automatic vacuum; controlled per-volume vacuum is authoritative"
 
-    pre_list=$(echo volume.list | weed_shell)
+    pre_list=$(list_volumes)
     echo "$pre_list" | grep -q 'volume id:' || { echo "volume.list returned no volumes" >&2; exit 1; }
     writable_ids=$(echo "$pre_list" | awk '
       /volume id:/ {
@@ -147,7 +173,7 @@ data:
       sleep "$ORPHAN_PROPAGATION_DELAY"
     fi
 
-    list=$(echo volume.list | weed_shell)
+    list=$(list_volumes)
     echo "$list" | grep -q 'volume id:' || { echo "volume.list returned no volumes" >&2; exit 1; }
 
     ids=$(echo "$list" | awk -v min_mb="$MIN_MB" -v min_ratio="$MIN_RATIO" '
@@ -225,7 +251,7 @@ data:
           # Forget the previous reading, so a failed one can never justify a skip.
           after_deleted=0
           after_size=0
-          if ! after=$(echo volume.list | weed_shell); then
+          if ! after=$(list_volumes); then
             echo "volume.list verification for volume $id failed or exceeded ${SHELL_TIMEOUT}s" >&2
             if [ "$verify_attempt" -lt "$VERIFY_ATTEMPTS" ]; then
               sleep "$VERIFY_DELAY"
@@ -313,7 +339,7 @@ spec:
               effect: NoSchedule
           containers:
             - name: vacuum
-              image: chrislusf/seaweedfs:4.00
+              image: chrislusf/seaweedfs:4.59
               imagePullPolicy: IfNotPresent
               command:
                 - sh

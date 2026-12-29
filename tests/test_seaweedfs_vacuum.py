@@ -121,3 +121,40 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("skipping volume", result.stdout)
         self.assertEqual((tries, second_done), (3, False))
+
+    def test_seaweedfs_459_pascal_case_and_vol_status_json(self):
+        manifest = Path(__file__).resolve().parents[1] / "manifests/seaweedfs-vacuum.yaml"
+        script = textwrap.dedent(manifest.read_text().split("  vacuum.sh: |\n")[1].split("\n---")[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            weed = Path(tmp) / "weed"
+            weed.write_text("""#!/bin/sh
+read first
+if [ "$first" = volume.list ]; then
+    echo "volume Id:1, Size:1000, ReplicaPlacement:000, Collection:, Version:3, Ttl:, FileCount:2, DeleteCount:1, DeletedByteCount:900, ReadOnly:false, ModifiedAtSecond:1798548000"
+    echo "volume Id:2, Size:1000, ReplicaPlacement:000, Collection:, Version:3, Ttl:, FileCount:1, DeleteCount:0, DeletedByteCount:0, ReadOnly:true, ModifiedAtSecond:1798548000"
+    exit 0
+fi
+read cmd
+case "$cmd" in
+    *"-volumeId 1") touch "$DIR/compacted1" ;;
+esac
+""")
+            weed.chmod(0o700)
+            wget = Path(tmp) / "wget"
+            wget.write_text("""#!/bin/sh
+if [ -f "$DIR/compacted1" ]; then
+    rev1=5; del1=0
+else
+    rev1=4; del1=900
+fi
+printf '{"Volumes":{"DataCenters":{"DC":{"R":{"n":[{"Collection":"","ReplicaPlacement":{},"Ttl":{"Count":0,"Unit":0},"Size":1000,"DeletedByteCount":%s,"Id":1,"CompactRevision":%s,"ReadOnly":false,"ReadOnlyCanDelete":false},{"Collection":"","ReplicaPlacement":{},"Ttl":{"Count":0,"Unit":0},"Size":1000,"DeletedByteCount":500,"Id":2,"CompactRevision":4,"ReadOnly":true,"ReadOnlyCanDelete":false}]}}}}}' "$del1" "$rev1"
+""")
+            wget.chmod(0o700)
+            env = dict(PATH=tmp + ":" + os.environ["PATH"], DIR=tmp,
+                       SEAWEEDFS_SKIP_ORPHAN_FSCK="1", VACUUM_VERIFY_DELAY_SECONDS="0",
+                       VACUUM_VERIFY_ATTEMPTS="2")
+            result = subprocess.run(["sh"], input=script, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("verified volume 1 compacted: revision 4->5, deleted_bytes 900->0", result.stdout)
+            self.assertIn("verified 1 compacted volume(s); skipped 0 refilled", result.stdout)
+

@@ -122,6 +122,8 @@ spec:
                 # catches a failed re-import without waiting a full day.
                 - name: STAGED_MAX_AGE_HOURS
                   value: "2"
+                - name: K8S_NAMESPACES
+                  value: "ais-xnat,xnat-upload,jupyter,seaweedfs,traefik,cert-manager"
               volumeMounts:
                 - name: host-root
                   mountPath: /host

@@ -339,6 +339,30 @@ data:
 
     patch_logback_query_organizer
 
+    # Trust X-Forwarded-Proto / X-Forwarded-For from in-cluster ingress
+    # controller (Traefik in 10.42.0.0/16) and loopback so external HTTPS
+    # clients receive https:// redirects and Secure JSESSIONID cookies while
+    # internal HTTP CronJobs keep working over plain HTTP.
+    patch_tomcat_remote_ip_valve() {
+      local sx=/TOMCAT/conf/server.xml
+      if [ ! -f "${sx}" ]; then
+        echo "Tomcat RemoteIpValve patch skipped: ${sx} not found"
+        return 0
+      fi
+      if grep -q 'org.apache.catalina.valves.RemoteIpValve' "${sx}"; then
+        echo "Tomcat RemoteIpValve patch already applied"
+        return 0
+      fi
+      sed -i 's#<Valve className="org.apache.catalina.valves.AccessLogValve"#<Valve className="org.apache.catalina.valves.RemoteIpValve" internalProxies="10\\.42\\.\\d{1,3}\\.\\d{1,3}|127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}" remoteIpHeader="X-Forwarded-For" protocolHeader="X-Forwarded-Proto" httpsServerPort="443" />\n        <Valve className="org.apache.catalina.valves.AccessLogValve"#' "${sx}"
+      if ! grep -q 'org.apache.catalina.valves.RemoteIpValve' "${sx}"; then
+        echo "Tomcat RemoteIpValve patch failed to insert valve into ${sx}" >&2
+        return 1
+      fi
+      echo "Tomcat RemoteIpValve patch applied"
+    }
+
+    patch_tomcat_remote_ip_valve
+
     # Copy plugin JARs to Tomcat WEB-INF/lib so they are on the webapp classpath.
     # XNAT's XnatPluginBeanManager scans classpath for META-INF/xnat/*-plugin.properties
     # which only works if plugin JARs are in WEB-INF/lib.

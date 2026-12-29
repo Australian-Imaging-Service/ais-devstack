@@ -83,3 +83,15 @@ patches:
                 hostPath:
                   path: /run/docker-xnat
                   type: Directory
+  - target:
+      kind: NetworkPolicy
+      name: xnat-web-postgresql
+    patch: |-
+      - op: replace
+        path: /spec/ingress
+        value:
+          - from:
+              - podSelector: {}
+            ports:
+              - port: 5432
+                protocol: TCP

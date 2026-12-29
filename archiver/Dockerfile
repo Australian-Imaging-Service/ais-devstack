@@ -1,11 +1,14 @@
 FROM google/cloud-sdk:slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update \
+  && apt-get upgrade -y \
+  && apt-get install -y --no-install-recommends \
     curl \
     jq \
     gnupg \
     unzip \
     postgresql-client \
+    rsync \
   && rm -rf /var/lib/apt/lists/* \
   && gcloud storage --help >/dev/null
 
