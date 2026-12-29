@@ -96,7 +96,6 @@ hub:
         - read:users:activity
         - read:servers
         - delete:servers
-        - admin:users
       services:
         - user-cull
 
@@ -112,7 +111,6 @@ hub:
         - jupyterhub_idle_culler
         - --timeout=86400
         - --cull-every=3600
-        - --cull-users
         - --remove-named-servers
         - --url=http://localhost:8081/jupyter/hub/api
 
@@ -147,6 +145,9 @@ hub:
       mountPropagation: HostToContainer
 
   extraConfig:
+    00_keep_home_volumes: |
+      # Deleting a hub user must never delete their home volume.
+      c.KubeSpawner.delete_pvc = False
     00_set_crypt_key: |
       import os, base64, binascii
       hexkey = os.environ.get("JUPYTERHUB_CRYPT_KEY_HEX", "").strip()
