@@ -35,6 +35,10 @@ class MapTests(unittest.TestCase):
         }.items():
             self.assertEqual(self.names([description]), [expected], description)
 
+    def test_pilot_requires_refacing(self):
+        self.assertIn({'reface_structural': True}, PILOT)
+        self.assertFalse(any('reface_structural' in entry for entry in SITE))
+
     def test_ambiguous_series_stay_unmapped(self):
         for description in ['AAhead_scout', 'ep2d_bold_1p0mm_TE19_TR2000',
                             'ep2d_bold_1p0mm_TE19_TR2000_RR', 'dynaLoc_run01R_ep2d_bold_1p8mm_TE21_TR1000']:

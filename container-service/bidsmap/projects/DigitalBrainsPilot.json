@@ -1,5 +1,8 @@
 [
   {
+    "reface_structural": true
+  },
+  {
     "match": "regex",
     "series_description": "(nsdmini|fLoc|langLoc|dynaLoc)_run(\\d+)_(?:ep2d_)?bold_\\d+p\\d+mm_.*TR\\d+",
     "bidsname": "task-\\1_run-\\2_bold"
