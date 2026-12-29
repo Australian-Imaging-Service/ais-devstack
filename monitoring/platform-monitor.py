@@ -25,15 +25,16 @@ State lives in STATE_FILE so alerts fire once per problem, not per run.
 """
 
 import base64
+import contextlib
 import json
 import os
 import re
+import signal
 import smtplib
 import socket
 import ssl
 import sys
 import traceback
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -881,19 +882,31 @@ def check_ingest_backlog():
 CONFLICT_SCAN_SECONDS = 60
 
 
-def filer_dirs(path, deadline):
+@contextlib.contextmanager
+def time_limit(seconds):
+    """Raise TimeoutError after this long, even inside a slow response."""
+    def expire(*_args):
+        raise TimeoutError(f"no result within {seconds}s")
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def filer_dirs(path):
     """Every directory directly below path; a missing path has none."""
     last = ""
     while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError(f"ran out of time listing {path}")
         query = urllib.parse.urlencode({"limit": 1000, "lastFileName": last})
         req = urllib.request.Request(f"{FILER_URL}{urllib.parse.quote(path)}/?{query}",
                                      headers={"Accept": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=min(30, remaining)) as resp:
-                entries = json.load(resp).get("Entries") or []
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                entries = json.load(resp)["Entries"] or []  # null when empty
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 return
@@ -909,22 +922,23 @@ def check_ingest_conflicts():
     # staged file differs from the copy in XNAT at the same path and size.
     # Nothing expires these sessions. The directory itself means "held".
     root = f"{INGEST_BUCKET}/conflicts"
-    deadline = time.monotonic() + CONFLICT_SCAN_SECONDS
     held = 0
     try:
-        for stamp in filer_dirs(root, deadline):
-            for path in filer_dirs(stamp, deadline):
-                held += 1
-                add_issue(f"ingest-conflict:{path.removeprefix(root + '/')}",
-                          f"{path.removeprefix(INGEST_BUCKET + '/')} holds files that differ "
-                          "from XNAT at the same size. The importer kept XNAT's copy.\n"
-                          "See 'Same-size corrections' in ais-edge "
-                          "docs/components/xnat-ingest.md.")
+        with time_limit(CONFLICT_SCAN_SECONDS):
+            for stamp in filer_dirs(root):
+                for path in filer_dirs(stamp):
+                    held += 1
+                    add_issue(f"ingest-conflict:{path.removeprefix(root + '/')}",
+                              f"{path.removeprefix(INGEST_BUCKET + '/')} holds files that "
+                              "differ from XNAT at the same size. The importer kept XNAT's "
+                              "copy.\nSee 'Same-size corrections' in ais-edge "
+                              "docs/components/xnat-ingest.md.")
     except Exception:
         # An incomplete scan must not report known conflicts as resolved.
         for key, entry in state["alerts"].items():
             if key.startswith("ingest-conflict:") and key not in issues:
-                add_issue(key, entry.get("summary", "") or "Held session; not rechecked.")
+                add_issue(key, entry.get("summary", "") + "\nNot rechecked: this scan was "
+                               "incomplete, so it may already be resolved.")
         digest.append(("Ingest conflicts", "unknown: scan incomplete"))
         raise
     digest.append(("Ingest conflicts", f"{held} held"))

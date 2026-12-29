@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 from unittest.mock import patch
@@ -460,6 +461,8 @@ class IngestConflictsTest(unittest.TestCase):
                 raise MONITOR.urllib.error.HTTPError(path, 404, "missing", {}, None)
             if isinstance(names, Exception):
                 raise names
+            if not isinstance(names, list):
+                return names
             after = query.get("lastFileName", [""])[0]
             page = [n for n in sorted(names) if n.rstrip("/") > after][:int(query["limit"][0])]
             entries = [{"FullPath": path + n.rstrip("/"),
@@ -498,7 +501,9 @@ class IngestConflictsTest(unittest.TestCase):
     def test_incomplete_scan_does_not_resolve_known_conflicts(self):
         tree = {"": ["T1/", "T2/"], "T1": ["a.b.c/"], "T2": ["d.e.f/"]}
         self.run_monitor(tree)
-        for broken in ({**tree, "T1": TimeoutError("slow")}, {"": OSError("down")}):
+        malformed = io.BytesIO(b'{"error": "listing failed"}')
+        for broken in ({**tree, "T1": TimeoutError("slow")}, {"": OSError("down")},
+                       {"": malformed}):
             self.state["alerts"].pop("check-error:ingest-conflicts", None)
             (subject, _), = self.run_monitor(broken)
             self.assertEqual(subject, "ALERT: 1 new")  # only the failed check
@@ -512,10 +517,28 @@ class IngestConflictsTest(unittest.TestCase):
         self.run_monitor({"": [f"S{i:04d}/" for i in range(1001)], "S1000": ["a.b.c/"]})
         self.assertEqual(self.digest, {"Ingest conflicts": "1 held"})
 
-    def test_scan_stops_when_out_of_time(self):
-        with patch.object(MONITOR, "CONFLICT_SCAN_SECONDS", 0):
-            (_, body), = self.run_monitor({"": ["T1/"]})
-        self.assertIn("ran out of time", body)
+    def test_unverified_reminder_says_so(self):
+        self.run_monitor({"": ["T1/"], "T1": ["a.b.c/"]})
+        for _ in range(2):  # the note must not pile up
+            entry = self.state["alerts"]["ingest-conflict:T1/a.b.c"]
+            entry["last_alerted"] = "2020-01-01T00:00:00+00:00"
+            (_, body), = self.run_monitor({"": OSError("down")})
+            self.state["alerts"].pop("check-error:ingest-conflicts")
+            self.assertEqual(body.count("Not rechecked"), 1)
+            self.assertIn("conflicts/T1/a.b.c holds", body)
+
+    def test_slow_response_cannot_exceed_the_time_limit(self):
+        class Trickle(io.BytesIO):
+            def read(self, *_args):
+                while True:
+                    time.sleep(0.01)
+
+        started = time.monotonic()
+        with patch.object(MONITOR, "CONFLICT_SCAN_SECONDS", 0.1):
+            (_, body), = self.run_monitor({"": Trickle()})
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertIn("no result within 0.1s", body)
+        self.assertEqual(MONITOR.signal.getitimer(MONITOR.signal.ITIMER_REAL), (0.0, 0.0))
 
 
 if __name__ == "__main__":
