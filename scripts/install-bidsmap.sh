@@ -10,6 +10,8 @@ XNAT_ADMIN_SECRET="${XNAT_ADMIN_SECRET:-xnat-archiver-creds}"
 XNAT_ADMIN_USER="${XNAT_ADMIN_USER:-admin}"
 KUBECTL_CMD="${KUBECTL_CMD:-sudo kubectl}"
 BIDSMAP_FILE="${BIDSMAP_FILE:-${REPO_ROOT}/container-service/bidsmap/site-bidsmap.json}"
+# One <XNAT project ID>.json per project; entries add to / override the site map.
+PROJECT_BIDSMAP_DIR="${PROJECT_BIDSMAP_DIR:-${REPO_ROOT}/container-service/bidsmap/projects}"
 
 require_bin() {
   local bin="$1"
@@ -49,11 +51,21 @@ require_bin curl
 require_bin jq
 require_bin base64
 
-jq -e '
-  type == "array"
-  and all(.[]; has("series_description") and has("bidsname"))
-  and all(.[]; (.series_description | type == "string") and (.bidsname | type == "string"))
-' "${BIDSMAP_FILE}" >/dev/null
+validate_map() {
+  jq -e '
+    type == "array"
+    and all(.[]; has("series_description") and has("bidsname"))
+    and all(.[]; (.series_description | type == "string") and (.bidsname | type == "string"))
+    and all(.[]; (.match // "exact") | IN("exact", "regex"))
+    and all(.[]; (.image_type // "") | type == "string")
+  ' "$1" >/dev/null || { echo "Invalid BIDS map: $1" >&2; exit 1; }
+}
+
+shopt -s nullglob
+project_maps=("${PROJECT_BIDSMAP_DIR}"/*.json)
+for map_file in "${BIDSMAP_FILE}" "${project_maps[@]}"; do
+  validate_map "${map_file}"
+done
 
 XNAT_ADMIN_PASSWORD="$(kubectl_cmd -n "${XNAT_NAMESPACE}" get secret "${XNAT_ADMIN_SECRET}" -o jsonpath='{.data.password}' | base64 -d)"
 if [[ -z "${XNAT_ADMIN_PASSWORD}" ]]; then
@@ -63,24 +75,43 @@ fi
 
 XNAT_BASE_URL="$(api_url)"
 
-echo "Installing site-wide BIDS map from ${BIDSMAP_FILE}"
 payload_file="$(mktemp)"
-trap 'rm -f "${payload_file}"' EXIT
-jq -c . "${BIDSMAP_FILE}" | jq -R '{contents: .}' > "${payload_file}"
+cookie_jar="$(mktemp)"
+cleanup() {
+  curl -sS -o /dev/null -b "${cookie_jar}" -X DELETE "${XNAT_BASE_URL}/data/JSESSION" || true
+  rm -f "${payload_file}" "${cookie_jar}"
+}
+trap cleanup EXIT
 
-curl -sS -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
-  -X PUT \
-  -H "Content-Type: application/json" \
-  --data-binary @"${payload_file}" \
-  "${XNAT_BASE_URL}/data/config/bids/bidsmap" >/dev/null
+# One XNAT session per run: every HTTP-Basic request would mint another.
+curl -fsS -o /dev/null -c "${cookie_jar}" \
+  -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
+  -X POST "${XNAT_BASE_URL}/data/JSESSION"
 
-installed_count="$(curl -sS -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" \
-  "${XNAT_BASE_URL}/data/config/bids/bidsmap?contents=True" | jq 'length')"
+# install_map <map file> <config API path> <description>
+install_map() {
+  local map_file="$1" path="$2" what="$3" installed_count expected_count
+  echo "Installing ${what} BIDS map from ${map_file}"
+  jq -c . "${map_file}" | jq -R '{contents: .}' > "${payload_file}"
 
-expected_count="$(jq 'length' "${BIDSMAP_FILE}")"
-if [[ "${installed_count}" != "${expected_count}" ]]; then
-  echo "Installed BIDS map entry count ${installed_count} did not match expected ${expected_count}" >&2
-  exit 1
-fi
+  curl -fsS -b "${cookie_jar}" \
+    -X PUT \
+    -H "Content-Type: application/json" \
+    --data-binary @"${payload_file}" \
+    "${XNAT_BASE_URL}${path}" >/dev/null
 
-echo "Installed site-wide BIDS map with ${installed_count} entries"
+  installed_count="$(curl -fsS -b "${cookie_jar}" \
+    "${XNAT_BASE_URL}${path}?contents=True" | jq 'length')"
+  expected_count="$(jq 'length' "${map_file}")"
+  if [[ "${installed_count}" != "${expected_count}" ]]; then
+    echo "Installed ${what} BIDS map entry count ${installed_count} did not match expected ${expected_count}" >&2
+    exit 1
+  fi
+  echo "Installed ${what} BIDS map with ${installed_count} entries"
+}
+
+install_map "${BIDSMAP_FILE}" "/data/config/bids/bidsmap" "site-wide"
+for map_file in "${project_maps[@]}"; do
+  project="$(basename "${map_file}" .json)"
+  install_map "${map_file}" "/data/projects/${project}/config/bids/bidsmap" "project ${project}"
+done

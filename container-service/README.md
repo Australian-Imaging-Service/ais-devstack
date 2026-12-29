@@ -16,9 +16,15 @@ The installer loads:
 - `commands/xnat2bids-setup.json` - setup command that converts an XNAT session
   with scan-level `NIFTI` resources and `BIDS` JSON sidecar resources into a
   BIDS directory.
-- `commands/dcm2bids-session.json` - XNAT's `xnat/dcm2bids-session:1.5.1`
+- `commands/dcm2bids-session.json` - local `xnat/dcm2bids-session:1.5.1-ais.3`
   converter. It converts scan-level `DICOM` resources into scan-level `NIFTI`
-  resources and `BIDS` JSON sidecars using the site or project BIDS map.
+  resources and `BIDS` JSON sidecars using the site or project BIDS map. Build
+  it before installing the commands with `./scripts/build-dcm2bids-image.sh`.
+  The image extends XNAT's 1.5.1 converter with a current dcm2niix (the bundled
+  2018 version drops slice timing, phase-encoding direction and readout time on
+  Siemens XA/XB data), pattern and image-type matching in BIDS maps,
+  alphanumeric `sub-` labels, correct echo numbers, `TaskName` in functional
+  sidecars, and a visible failure when no series matches the map.
 - `commands/dcm2niix-scan.json` - XNAT's `xnat/dcm2niix:1.6` scan- and
   session-level converter. The `dcm2niix-scan` wrapper converts one scan's
   `DICOM` resource into a scan resource labeled `NIFTI`. The
@@ -130,15 +136,40 @@ can follow archived-file symlinks into the object store without rehydrating
 files, as long as the host-side `/data/xnat/object-store` mirror points to the
 mounted object-store directory.
 
-Install or update the site-wide BIDS map used by DICOM to BIDS:
+Install or update the BIDS maps used by DICOM to BIDS:
 
 ```bash
 ./scripts/install-bidsmap.sh
 ```
 
-The source map is `bidsmap/site-bidsmap.json`. XNAT's dcm2bids container uses
-exact, case-insensitive `series_description` matches; add project-specific maps
-for protocols that need different task labels or modality names.
+This installs the site-wide map `bidsmap/site-bidsmap.json` and every project
+map `bidsmap/projects/<XNAT project ID>.json`. A series that matches neither is
+not converted; the end of the container log lists each skipped scan and why. If
+no series matches, the run fails instead of completing with only a
+`dataset_description.json`.
+
+An entry matches the `series_description` exactly (ignoring case). Add
+`"match": "regex"` when names embed parameters that change between protocols:
+
+```json
+{
+  "match": "regex",
+  "series_description": "(fLoc|langLoc)_run(\\d+)_ep2d_bold_.*TR\\d+",
+  "bidsname": "task-\\1_run-\\2_bold"
+}
+```
+
+The pattern must match the whole description, so `..._TR2000` does not catch
+`..._TR2000_invPE`. Exact entries win over patterns. Repeats of a name are
+numbered `run-01`, `run-02` in scan order; repeats of a name that already states
+its run are skipped as ambiguous.
+
+Series from one acquisition can share a description. Add `"image_type"` to match
+only scans whose DICOM `ImageType` contains that value, such as `"M"` and `"P"`
+for the magnitude and phase series. Multi-echo series get an `echo-` entity from
+the sidecar's `EchoNumber`; a scan that converts to several images which are not
+separate echoes is skipped and listed. Test map changes with
+`python3 -m unittest tests/test_dcm2bids_map.py`.
 
 By default the installer enables wrappers site-wide and for every current
 project. Set `CONTAINER_SERVICE_ENABLE_PROJECTS=none` to skip project-level

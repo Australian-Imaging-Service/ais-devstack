@@ -1,0 +1,55 @@
+[
+  {
+    "match": "regex",
+    "series_description": "(nsdmini|fLoc|langLoc|dynaLoc)_run(\\d+)_(?:ep2d_)?bold_\\d+p\\d+mm_.*TR\\d+",
+    "bidsname": "task-\\1_run-\\2_bold"
+  },
+  {
+    "match": "regex",
+    "series_description": "ep2d_bold_\\d+p\\d+mm_TE\\d+_TR\\d+_(fLoc|langLoc|dynaLoc)_run(\\d+)",
+    "bidsname": "task-\\1_run-\\2_bold"
+  },
+  {
+    "match": "regex",
+    "series_description": "ep2d_se_\\d+p\\d+mm_(?:matched|esp\\d+)",
+    "bidsname": "dir-AP_epi"
+  },
+  {
+    "match": "regex",
+    "series_description": "ep2d_se_\\d+p\\d+mm_(?:matched|esp\\d+)_(?:invPE|revPE)",
+    "bidsname": "dir-PA_epi"
+  },
+  {
+    "match": "regex",
+    "series_description": "t1_mp2rage_sag_.*_UNI-DEN",
+    "bidsname": "T1w"
+  },
+  {
+    "match": "regex",
+    "series_description": "t1_mp2rage_sag_.*_INV([12])",
+    "bidsname": "inv-\\1_MP2RAGE"
+  },
+  {
+    "match": "regex",
+    "series_description": "t1_mp2rage_sag_.*_T1_Images",
+    "image_type": "T1_MAP",
+    "bidsname": "T1map"
+  },
+  {
+    "match": "regex",
+    "series_description": "BOLD_FLASH_\\d+p\\d+mm_.+",
+    "image_type": "M",
+    "bidsname": "acq-BOLDFLASH_part-mag_MEGRE"
+  },
+  {
+    "match": "regex",
+    "series_description": "BOLD_FLASH_\\d+p\\d+mm_.+",
+    "image_type": "P",
+    "bidsname": "acq-BOLDFLASH_part-phase_MEGRE"
+  },
+  {
+    "match": "regex",
+    "series_description": "(?:ep2d_)?bold_\\d+p\\d+mm_.+_(?:revPE|invPE)",
+    "bidsname": "task-REVPE_bold"
+  }
+]
