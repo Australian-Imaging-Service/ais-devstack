@@ -213,7 +213,7 @@ chmod +x 2-install-longhorn.sh
 ./2-install-longhorn.sh
 ```
 
-Longhorn v1.12.1 provides:
+Longhorn v1.12.2 provides:
 - Dynamic PVC provisioning
 - Storage replication
 - Snapshot capabilities

@@ -74,7 +74,7 @@ $HELM repo update
 echo -e "${BLUE}[5/6] Installing JupyterHub...${NC}"
 $HELM upgrade --install jupyterhub jupyterhub/jupyterhub \
   --namespace jupyter \
-  --version 4.3.1 \
+  --version 4.5.0 \
   --values "$SCRIPT_DIR/5-jupyterhub-values.yaml" \
   --timeout 10m
 

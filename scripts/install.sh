@@ -214,6 +214,7 @@ helm repo update
 # Note: Don't use --wait as admission webhook jobs can cause timeouts
 helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
   --namespace ingress-nginx \
+  --version 4.15.1 \
   --create-namespace \
   --set controller.publishService.enabled=true
 
@@ -229,6 +230,7 @@ helm repo update
 
 helm upgrade --install cert-manager jetstack/cert-manager \
   --namespace cert-manager \
+  --version v1.20.5 \
   --create-namespace \
   --set crds.enabled=true
 

@@ -54,7 +54,6 @@ $KUBECTL create namespace jupyter 2>/dev/null || echo "Namespace already exists"
 
 # Add CVMFS CSI Helm repository
 echo -e "${BLUE}[2/9] Adding CVMFS CSI Helm repository...${NC}"
-$HELM repo add cvmfs-csi https://registry.cern.ch/chartrepo/cern 2>/dev/null || true
 $HELM repo add smarter-device-manager https://smarter-project.github.io/smarter-device-manager 2>/dev/null || true
 $HELM repo update
 
@@ -74,7 +73,8 @@ $HELM upgrade --install smarter-device-manager smarter-device-manager/smarter-de
 
 # Install CVMFS CSI driver
 echo -e "${BLUE}[5/9] Installing CVMFS CSI driver...${NC}"
-$HELM upgrade --install cvmfs-csi cvmfs-csi/cvmfs-csi \
+$HELM upgrade --install cvmfs-csi oci://registry.cern.ch/kubernetes/charts/cvmfs-csi \
+  --version "${CVMFS_CSI_VERSION:-2.6.1}" \
   -n mounts \
   -f "$SCRIPT_DIR/cvmfs_mount/values.yaml" \
   --set kubeletDirectory="$KUBELET_PATH" \

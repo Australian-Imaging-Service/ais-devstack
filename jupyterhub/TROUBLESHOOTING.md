@@ -168,7 +168,7 @@ kubectl port-forward -n mounts svc/cvmfs-metrics 9002:9002 &
 curl http://localhost:9002/metrics
 
 # Check if trace files are being generated
-kubectl exec -n mounts $(kubectl get pods -n mounts -l app=cvmfs-csi,component=nodeplugin -o name | head -1 | cut -d/ -f2) -c automount -- ls -la /tmp/cvmfs-trace-*.log
+kubectl exec -n mounts $(kubectl get pods -n mounts -l app=cvmfs-csi,component=nodeplugin -o name | head -1 | cut -d/ -f2) -c automount -- ls -la /cvmfs-trace/cvmfs-trace-*.log
 
 # Verify InfluxDB endpoint is configured in values.yaml
 grep -A3 CVMFS_INFLUX cvmfs_mount/values.yaml
@@ -1096,7 +1096,7 @@ curl -s http://localhost:9002/metrics | grep cvmfs_module_opens
 
 # Verify trace file is being generated
 POD=$(kubectl get pods -n mounts -l app=cvmfs-csi,component=nodeplugin -o name | head -1 | cut -d/ -f2)
-kubectl exec -n mounts $POD -c automount -- cat /tmp/cvmfs-trace-neurodesk.ardc.edu.au.log | head -20
+kubectl exec -n mounts $POD -c automount -- cat /cvmfs-trace/cvmfs-trace-neurodesk.ardc.edu.au.log | head -20
 
 # Check parser is reading trace files
 kubectl logs -n mounts -l app=cvmfs-trace-parser -c parser | tail -20
