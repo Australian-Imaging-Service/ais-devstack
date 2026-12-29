@@ -1,10 +1,12 @@
 import importlib.util
+import io
 import json
 import os
 import sys
 import tempfile
 import types
 import unittest
+import urllib.error
 from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -435,6 +437,70 @@ class SecurityEmailTest(unittest.TestCase):
             MONITOR.maybe_send_digest()
         self.assertIn("security actions required", send.call_args.args[0])
         self.assertNotIn("all OK", send.call_args.args[0])
+
+
+class ContainerServiceCheckTest(unittest.TestCase):
+    def setUp(self):
+        MONITOR.issues = {}
+        MONITOR.events = []
+        MONITOR.digest = []
+
+    def test_healthy_ping_records_no_issue(self):
+        with patch.object(MONITOR, "http_get",
+                          return_value=(200, b'{"id":1,"ping":true}')):
+            MONITOR.run_check("container-service",
+                              lambda: MONITOR.check_container_service({"Cookie": "JSESSIONID=x"}))
+        self.assertEqual(MONITOR.issues, {})
+
+    def test_false_ping_records_container_service_issue(self):
+        with patch.object(MONITOR, "http_get",
+                          return_value=(200, b'{"id":1,"ping":false}')):
+            MONITOR.run_check("container-service",
+                              lambda: MONITOR.check_container_service({"Cookie": "JSESSIONID=x"}))
+        self.assertIn("container-service", MONITOR.issues)
+        self.assertNotIn("check-error:container-service", MONITOR.issues)
+        self.assertIn("ping failed", MONITOR.issues["container-service"])
+
+    def test_http_500_reports_container_service_with_body_not_check_error(self):
+        body = (b"There was an error in the request : java.io.IOException: "
+                b"com.sun.jna.LastErrorException: [111] Connection refused\n")
+        exc = urllib.error.HTTPError(
+            "http://xnat-web/xapi/docker/server", 500, "", None, io.BytesIO(body))
+        with patch.object(MONITOR, "http_get", side_effect=exc):
+            MONITOR.run_check("container-service",
+                              lambda: MONITOR.check_container_service({"Cookie": "JSESSIONID=x"}))
+        self.assertNotIn("check-error:container-service", MONITOR.issues)
+        self.assertIn("container-service", MONITOR.issues)
+        self.assertIn("HTTP 500", MONITOR.issues["container-service"])
+        self.assertIn("Connection refused", MONITOR.issues["container-service"])
+
+    def test_http_error_with_empty_body_uses_reason(self):
+        exc = urllib.error.HTTPError(
+            "http://xnat-web/xapi/docker/server", 503, "Service Unavailable",
+            None, io.BytesIO(b""))
+        with patch.object(MONITOR, "http_get", side_effect=exc):
+            MONITOR.run_check("container-service",
+                              lambda: MONITOR.check_container_service({"Cookie": "JSESSIONID=x"}))
+        self.assertIn("container-service", MONITOR.issues)
+        self.assertEqual(
+            MONITOR.issues["container-service"],
+            "Container Service Docker server check returned HTTP 503 Service Unavailable")
+
+    def test_invalid_json_reports_container_service_issue(self):
+        with patch.object(MONITOR, "http_get",
+                          return_value=(200, b"<html>bad gateway</html>")):
+            MONITOR.run_check("container-service",
+                              lambda: MONITOR.check_container_service({"Cookie": "JSESSIONID=x"}))
+        self.assertNotIn("check-error:container-service", MONITOR.issues)
+        self.assertIn("container-service", MONITOR.issues)
+        self.assertIn("invalid JSON", MONITOR.issues["container-service"])
+
+    def test_non_object_json_reports_container_service_issue(self):
+        with patch.object(MONITOR, "http_get", return_value=(200, b"null")):
+            MONITOR.run_check("container-service",
+                              lambda: MONITOR.check_container_service({"Cookie": "JSESSIONID=x"}))
+        self.assertIn("container-service", MONITOR.issues)
+        self.assertIn("ping failed", MONITOR.issues["container-service"])
 
 
 if __name__ == "__main__":
