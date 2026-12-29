@@ -12,7 +12,7 @@ data:
 
     set -x
     shopt -s extglob
-    plugins=( container-service ohif-viewer openid-auth-plugin )
+    plugins=( container-service ohif-viewer openid-auth-plugin xnat-jupyterhub-plugin )
     # Copy Tomcat folder
     [ -d /TOMCAT ] && cp -r --preserve=mode,timestamps /usr/local/tomcat/* /TOMCAT
 

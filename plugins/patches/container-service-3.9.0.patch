@@ -1,0 +1,238 @@
+diff --git a/src/main/java/org/nrg/containers/api/DockerControlApi.java b/src/main/java/org/nrg/containers/api/DockerControlApi.java
+index a03e379..3c9b53d 100644
+--- a/src/main/java/org/nrg/containers/api/DockerControlApi.java
++++ b/src/main/java/org/nrg/containers/api/DockerControlApi.java
+@@ -952,7 +952,7 @@ public class DockerControlApi implements ContainerControlApi {
+                 .dockerHost(config.getDockerHost())
+                 .sslConfig(config.getSSLConfig())
+                 .connectTimeout(3000)
+-                .readTimeout(4500)
++                .readTimeout(300000)
+                 .build();
+ 
+         return DockerClientImpl.getInstance(config, httpClient);
+diff --git a/src/main/java/org/nrg/containers/model/container/auto/Container.java b/src/main/java/org/nrg/containers/model/container/auto/Container.java
+index 0e32ea9..63a6e1f 100644
+--- a/src/main/java/org/nrg/containers/model/container/auto/Container.java
++++ b/src/main/java/org/nrg/containers/model/container/auto/Container.java
+@@ -39,6 +39,8 @@ import javax.annotation.Nonnull;
+ import javax.annotation.Nullable;
+ import javax.validation.constraints.NotNull;
+ import java.io.Serializable;
++import java.nio.file.Files;
++import java.nio.file.Paths;
+ import java.util.ArrayList;
+ import java.util.Collection;
+ import java.util.Collections;
+@@ -56,6 +58,7 @@ import static org.nrg.containers.utils.ContainerUtils.instanceOrDefault;
+ @AutoValue
+ public abstract class Container implements Serializable {
+     private static final long serialVersionUID = -6810388804754801990L;
++    private static final String DEFAULT_OBJECT_STORE_MOUNT = "/data/xnat/object-store";
+ 
+     @JsonIgnore private volatile List<String> _bindMountStrings = null;
+     @JsonIgnore private volatile List<String> _envStrings = null;
+@@ -160,11 +163,60 @@ public abstract class Container implements Serializable {
+     @Nonnull
+     public List<String> bindMountStrings() {
+         if (_bindMountStrings == null) {
+-            _bindMountStrings = mounts().stream().map(ContainerMount::toBindMountString).collect(Collectors.toList());
++            final List<String> binds = mounts().stream().map(ContainerMount::toBindMountString).collect(Collectors.toCollection(ArrayList::new));
++            appendObjectStoreBindMount(binds);
++            _bindMountStrings = binds;
+         }
+         return _bindMountStrings;
+     }
+ 
++    private void appendObjectStoreBindMount(final List<String> bindMountStrings) {
++        if (!Backend.DOCKER.equals(backend())) {
++            return;
++        }
++        final String objectStorePath = objectStorePath();
++        if (StringUtils.isBlank(objectStorePath) || !Files.isDirectory(Paths.get(objectStorePath))) {
++            return;
++        }
++        for (final String bindMountString : bindMountStrings) {
++            if (bindUsesPath(bindMountString, objectStorePath)) {
++                return;
++            }
++        }
++        bindMountStrings.add(objectStorePath + ":" + objectStorePath + ":ro");
++    }
++
++    private static boolean bindUsesPath(final String bindMountString, final String path) {
++        if (StringUtils.isBlank(bindMountString)) {
++            return false;
++        }
++        final int firstSeparator = bindMountString.indexOf(":");
++        if (firstSeparator < 0) {
++            return bindMountString.equals(path);
++        }
++        final String source = bindMountString.substring(0, firstSeparator);
++        final int secondSeparator = bindMountString.indexOf(":", firstSeparator + 1);
++        final String target = secondSeparator < 0 ?
++                bindMountString.substring(firstSeparator + 1) :
++                bindMountString.substring(firstSeparator + 1, secondSeparator);
++        return source.equals(path) || target.equals(path);
++    }
++
++    private static String objectStorePath() {
++        String configured = System.getProperty("xnat.containerService.objectStoreMount");
++        if (StringUtils.isBlank(configured)) {
++            configured = System.getenv("XNAT_CONTAINER_SERVICE_OBJECT_STORE_MOUNT");
++        }
++        if (StringUtils.isBlank(configured)) {
++            configured = DEFAULT_OBJECT_STORE_MOUNT;
++        }
++        configured = configured.trim();
++        while (configured.length() > 1 && configured.endsWith("/")) {
++            configured = configured.substring(0, configured.length() - 1);
++        }
++        return configured;
++    }
++
+     @JsonIgnore
+     @Nonnull
+     public List<String> environmentVariableStrings() {
+diff --git a/src/main/resources/META-INF/resources/scripts/xnat/plugin/containerService/activityMonitoring.js b/src/main/resources/META-INF/resources/scripts/xnat/plugin/containerService/activityMonitoring.js
+index 2cc7a4d..2f46a65 100644
+--- a/src/main/resources/META-INF/resources/scripts/xnat/plugin/containerService/activityMonitoring.js
++++ b/src/main/resources/META-INF/resources/scripts/xnat/plugin/containerService/activityMonitoring.js
+@@ -218,4 +218,116 @@ var XNAT = getObject(XNAT || {});
+         return {succeeded: succeeded, lastProgressIdx: lastProgressIdx};
+     };
+ 
++    // AIS patch: site-wide container log viewer. Accepts either the container
++    // service database id or the Docker container hash (both resolve via
++    // GET /xapi/containers/{id}/logs/{file}).
++    XNAT.plugin.containerService.viewContainerLogs = function(containerId, title) {
++        containerId = '' + containerId;
++        title = title || 'Container Logs';
++        const logFiles = ['stdout', 'stderr'];
++        const bodyId = 'container-log-view-' + containerId.substring(0, 12);
++
++        function loadLogs($body) {
++            $body.empty();
++            logFiles.forEach(function(logFile) {
++                const $section = $('<div style="margin-bottom:1em;"></div>');
++                $section.append($('<h3 style="margin-bottom:0.25em;"></h3>').text(logFile));
++                const $pre = $('<pre style="max-height:320px;overflow:auto;white-space:pre-wrap;"></pre>');
++                $section.append($pre);
++                $body.append($section);
++                $.ajax({
++                    method: 'GET',
++                    url: XNAT.url.rootUrl('/xapi/containers/' + containerId + '/logs/' + logFile),
++                    dataType: 'text'
++                }).done(function(text) {
++                    $pre.text(text && text.length ? text : '(empty)');
++                }).fail(function(xhr) {
++                    if (xhr.status === 401 || xhr.status === 403) {
++                        $pre.text('You do not have permission to view these logs. ' +
++                            'Logs are visible to the user who launched the container, project owners, and administrators.');
++                    } else {
++                        $pre.text('Could not load ' + logFile + ' (HTTP ' + xhr.status + ')');
++                    }
++                });
++            });
++        }
++
++        XNAT.ui.dialog.open({
++            title: title,
++            width: 800,
++            maxBtn: true,
++            content: '<div id="' + bodyId + '"></div>',
++            beforeShow: function(obj) {
++                loadLogs(obj.$modal.find('#' + bodyId));
++            },
++            buttons: [
++                {
++                    label: 'Refresh',
++                    close: false,
++                    action: function(obj) {
++                        loadLogs(obj.$modal.find('#' + bodyId));
++                    }
++                },
++                {
++                    label: 'Close',
++                    isDefault: true,
++                    close: true
++                }
++            ]
++        });
++    };
++
++    // AIS patch: the bulk-launch progress dialog links to
++    // XNAT.plugin.batchLaunch.viewWorkflowDetails, which normally comes from
++    // the batch-launch plugin. That plugin is not installed here, so provide
++    // a fallback that opens the container logs instead. When no container is
++    // linked to the workflow, look up the workflow status so we can tell a
++    // still-queued run apart from one that failed before a container existed
++    // (e.g. a staging failure, where Docker create timed out).
++    XNAT.plugin.batchLaunch.viewWorkflowDetails = XNAT.plugin.batchLaunch.viewWorkflowDetails ||
++        function(workflowId, containerId) {
++            if (containerId && containerId !== 'null' && containerId !== 'undefined') {
++                XNAT.plugin.containerService.viewContainerLogs(containerId, 'Container Logs (workflow ' + workflowId + ')');
++                return;
++            }
++            $.ajax({
++                method: 'GET',
++                url: XNAT.url.rootUrl('/data/workflows/' + workflowId + '?format=json'),
++                dataType: 'json'
++            }).done(function(data) {
++                var fields = {};
++                try { fields = data.items[0].data_fields; } catch (e) { /* leave empty */ }
++                var status = $('<div>').text((fields.status || '').toString()).html();
++                var details = (fields.details || '').toString();
++                var msg;
++                if (/staging/i.test(status)) {
++                    msg = 'This run failed during <b>staging</b> — Container Service could not ' +
++                        'create the Docker container, so it never started and produced no logs. ' +
++                        'This is usually a transient Docker error (for example the create call ' +
++                        'timing out while a large image finishes pulling); re-running the container ' +
++                        'often succeeds.';
++                } else if (/fail/i.test(status)) {
++                    msg = 'Workflow ' + workflowId + ' failed before a container was created, so ' +
++                        'there are no container logs to show.';
++                } else if (/queued|pending|building/i.test(status)) {
++                    msg = 'No container has been created for workflow ' + workflowId + ' yet ' +
++                        '(current status: ' + (status || 'queued') + '). Logs appear once the ' +
++                        'container starts.';
++                } else {
++                    msg = 'No container is associated with workflow ' + workflowId +
++                        (status ? ' (status: ' + status + ')' : '') + '.';
++                }
++                if (details) {
++                    // Docker error details can be very long; show a trimmed hint.
++                    var hint = details.length > 400 ? details.substring(0, 400) + '…' : details;
++                    msg += '<div class="message" style="margin-top:1em;"><b>Details:</b> ' +
++                        $('<div>').text(hint).html() + '</div>';
++                }
++                XNAT.ui.dialog.message('Container Logs', msg);
++            }).fail(function() {
++                XNAT.ui.dialog.message('Container Logs',
++                    'No container is associated with workflow ' + workflowId + '.');
++            });
++        };
++
+  }));
+\ No newline at end of file
+diff --git a/src/main/resources/META-INF/resources/scripts/xnat/plugin/containerService/commandUiLauncher.js b/src/main/resources/META-INF/resources/scripts/xnat/plugin/containerService/commandUiLauncher.js
+index 9a77685..fc82d25 100644
+--- a/src/main/resources/META-INF/resources/scripts/xnat/plugin/containerService/commandUiLauncher.js
++++ b/src/main/resources/META-INF/resources/scripts/xnat/plugin/containerService/commandUiLauncher.js
+@@ -990,6 +990,15 @@ var XNAT = getObject(XNAT || {});
+ 
+                                 // gather form input values
+                                 var dataToPost = form2js($form.get(0), ':', false);
++                                // AIS patch: route single launches through the bulklaunch endpoint so they
++                                // get a bulk-launch-id and live progress tracking in the activity panel.
++                                if (!bulkLaunch && $.type(dataToPost[rootElement]) === 'string') {
++                                    dataToPost[rootElement] = [dataToPost[rootElement]];
++                                    launchUrl = bulkLaunchUrl(wrapperId, rootElement,
++                                        projectContext.length ? projectContext : undefined);
++                                    bulkLaunch = true;
++                                    xmodal.loading.close();
++                                }
+                                 // API method can only receive Map<String, String> so need to stringify more complex params
+                                 // with plan to deserialize them deeper in the code
+                                 $.each(dataToPost, function(key, value) {
