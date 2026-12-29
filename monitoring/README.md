@@ -73,4 +73,4 @@ Run a scan manually:
 sudo kubectl -n ais-xnat create job --from=cronjob/platform-security-scan platform-security-manual-$(date +%s)
 ```
 
-The deployed monitor/scanner image is `xnat-platform-monitor:container-service-20261229`.
+The deployed monitor/scanner image is `xnat-platform-monitor:ingest-conflicts-20261229`.

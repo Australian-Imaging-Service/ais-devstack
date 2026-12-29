@@ -58,7 +58,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: scan
-              image: xnat-platform-monitor:container-service-20261229
+              image: xnat-platform-monitor:ingest-conflicts-20261229
               imagePullPolicy: IfNotPresent
               command: ["python", "/usr/local/bin/security_scan.py"]
               securityContext:

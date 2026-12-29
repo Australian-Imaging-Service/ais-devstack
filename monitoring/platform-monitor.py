@@ -25,9 +25,11 @@ State lives in STATE_FILE so alerts fire once per problem, not per run.
 """
 
 import base64
+import contextlib
 import json
 import os
 import re
+import signal
 import smtplib
 import socket
 import ssl
@@ -900,6 +902,82 @@ def check_ingest_backlog():
                   f"Check the xnat-upload/xnat-ingest-upload pod logs.")
 
 
+CONFLICT_SCAN_SECONDS = 60
+
+
+class TimeLimitExceeded(Exception):
+    """Not an OSError: the socket module would catch that and try again."""
+
+
+@contextlib.contextmanager
+def time_limit(seconds):
+    """Raise TimeLimitExceeded after this long, even inside a slow response."""
+    def expire(*_args):
+        raise TimeLimitExceeded(f"no result within {seconds}s")
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        yield
+    finally:
+        try:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        finally:
+            signal.signal(signal.SIGALRM, previous)
+
+
+def filer_dirs(path):
+    """Every directory directly below path; a missing path has none."""
+    last = ""
+    while True:
+        query = urllib.parse.urlencode({"limit": 1000, "lastFileName": last})
+        req = urllib.request.Request(f"{FILER_URL}{urllib.parse.quote(path)}/?{query}",
+                                     headers={"Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                entries = json.load(resp)["Entries"]
+            if entries is None:  # an empty directory
+                return
+            if not isinstance(entries, list):
+                raise ValueError(f"malformed listing of {path}")
+            dirs = [e["FullPath"] for e in entries if e["Mode"] & 0x80000000]
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return
+            raise
+        yield from dirs
+        if len(entries) < 1000:
+            return
+        last = entries[-1]["FullPath"].rsplit("/", 1)[-1]
+
+
+def check_ingest_conflicts():
+    # xnat-ingest-upload holds a session in conflicts/<stamp>/<session>/ when a
+    # staged file differs from the copy in XNAT at the same path and size.
+    # Nothing expires these sessions. The directory itself means "held".
+    root = f"{INGEST_BUCKET}/conflicts"
+    held = 0
+    try:
+        with time_limit(CONFLICT_SCAN_SECONDS):
+            for stamp in filer_dirs(root):
+                for path in filer_dirs(stamp):
+                    held += 1
+                    add_issue(f"ingest-conflict:{path.removeprefix(root + '/')}",
+                              f"{path.removeprefix(INGEST_BUCKET + '/')} holds files that "
+                              "differ from XNAT at the same size. The importer kept XNAT's "
+                              "copy.\nSee 'Same-size corrections' in ais-edge "
+                              "docs/components/xnat-ingest.md.")
+    except Exception:
+        # An incomplete scan must not report known conflicts as resolved.
+        for key, entry in state["alerts"].items():
+            if key.startswith("ingest-conflict:") and key not in issues:
+                add_issue(key, entry.get("summary", "") + "\nNot rechecked: this scan was "
+                               "incomplete, so it may already be resolved.")
+        digest.append(("Ingest conflicts", "unknown: scan incomplete"))
+        raise
+    digest.append(("Ingest conflicts", f"{held} held"))
+
+
 def check_edge_ingest_health():
     max_age = timedelta(minutes=EDGE_HEALTH_MAX_AGE_MINUTES)
     summary = []
@@ -1335,6 +1413,7 @@ def main():
     run_check("database", check_database)
     run_check("edge-ingest-health", check_edge_ingest_health)
     run_check("ingest-backlog", check_ingest_backlog)
+    run_check("ingest-conflicts", check_ingest_conflicts)
     run_check("db-backup", check_db_backup)
 
     for key in sorted(issues):
