@@ -877,6 +877,31 @@ def check_ingest_backlog():
                   f"Check the xnat-upload/xnat-ingest-upload pod logs.")
 
 
+def check_ingest_conflicts():
+    # xnat-ingest-upload holds a session here when a staged file differs from the
+    # copy in XNAT at the same path and size. Nothing expires these sessions.
+    root = f"{INGEST_BUCKET}/conflicts"
+    try:
+        stamps = [e for e in filer_ls(f"{root}/") if filer_is_dir(e)]
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise
+        stamps = []
+    held = sorted(
+        entry["FullPath"].removeprefix(INGEST_BUCKET + "/")
+        for stamp in stamps
+        for entry in filer_ls(stamp["FullPath"].rstrip("/") + "/")
+        if filer_is_dir(entry) and filer_subtree_has_files(entry["FullPath"])
+    )
+    digest.append(("Ingest conflicts", f"{len(held)} held"))
+    if held:
+        more = f"\n...and {len(held) - 10} more" if len(held) > 10 else ""
+        add_issue("ingest-conflicts",
+                  f"{len(held)} session(s) contain files that differ from XNAT at the "
+                  f"same size. XNAT was not changed:\n" + "\n".join(held[:10]) + more +
+                  "\nSee 'Same-size corrections' in ais-edge docs/components/xnat-ingest.md.")
+
+
 def check_edge_ingest_health():
     max_age = timedelta(minutes=EDGE_HEALTH_MAX_AGE_MINUTES)
     summary = []
@@ -1312,6 +1337,7 @@ def main():
     run_check("database", check_database)
     run_check("edge-ingest-health", check_edge_ingest_health)
     run_check("ingest-backlog", check_ingest_backlog)
+    run_check("ingest-conflicts", check_ingest_conflicts)
     run_check("db-backup", check_db_backup)
 
     for key in sorted(issues):

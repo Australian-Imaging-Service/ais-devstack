@@ -437,5 +437,47 @@ class SecurityEmailTest(unittest.TestCase):
         self.assertNotIn("all OK", send.call_args.args[0])
 
 
+class IngestConflictsTest(unittest.TestCase):
+    def check(self, tree):
+        """tree: path below conflicts/ -> entry names; a trailing / marks a directory."""
+        root = f"{MONITOR.INGEST_BUCKET}/conflicts/"
+
+        def ls(path):
+            names = tree.get(path.removeprefix(root))
+            if names is None:
+                raise MONITOR.urllib.error.HTTPError(path, 404, "missing", {}, None)
+            return [{"FullPath": path + n.rstrip("/"),
+                     "Mode": 0x80000000 if n.endswith("/") else 0} for n in names]
+
+        with patch.object(MONITOR, "filer_ls", side_effect=lambda p: ls(p.rstrip("/") + "/")), \
+                patch.object(MONITOR, "add_issue") as issue, \
+                patch.object(MONITOR, "digest", []) as digest:
+            MONITOR.check_ingest_conflicts()
+        return issue, digest
+
+    def test_no_conflicts_folder_is_healthy(self):
+        issue, digest = self.check({})
+        issue.assert_not_called()
+        self.assertEqual(digest, [("Ingest conflicts", "0 held")])
+
+    def test_held_session_is_reported_once_without_its_report_file(self):
+        issue, digest = self.check({
+            "": ["20261229T000000Z/"],
+            "20261229T000000Z/": ["p.s.v/", "p.s.v.differences.json"],
+            "20261229T000000Z/p.s.v/": ["a.dat"],
+        })
+        self.assertEqual(digest, [("Ingest conflicts", "1 held")])
+        issue.assert_called_once()
+        self.assertIn("conflicts/20261229T000000Z/p.s.v\n", issue.call_args.args[1])
+
+    def test_resolved_session_clears(self):
+        issue, _ = self.check({
+            "": ["20261229T000000Z/"],
+            "20261229T000000Z/": ["p.s.v/", "p.s.v.differences.json"],
+            "20261229T000000Z/p.s.v/": [],
+        })
+        issue.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
