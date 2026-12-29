@@ -501,9 +501,10 @@ class IngestConflictsTest(unittest.TestCase):
     def test_incomplete_scan_does_not_resolve_known_conflicts(self):
         tree = {"": ["T1/", "T2/"], "T1": ["a.b.c/"], "T2": ["d.e.f/"]}
         self.run_monitor(tree)
-        malformed = io.BytesIO(b'{"error": "listing failed"}')
-        for broken in ({**tree, "T1": TimeoutError("slow")}, {"": OSError("down")},
-                       {"": malformed}):
+        malformed = [{"": io.BytesIO(body)} for body in (
+            b'{"error": "listing failed"}', b'{"Entries": {}}', b'{"Entries": false}',
+            b'{"Entries": [{}]}')]
+        for broken in ({**tree, "T1": TimeoutError("slow")}, {"": OSError("down")}, *malformed):
             self.state["alerts"].pop("check-error:ingest-conflicts", None)
             (subject, _), = self.run_monitor(broken)
             self.assertEqual(subject, "ALERT: 1 new")  # only the failed check
@@ -531,14 +532,19 @@ class IngestConflictsTest(unittest.TestCase):
         class Trickle(io.BytesIO):
             def read(self, *_args):
                 while True:
-                    time.sleep(0.01)
+                    try:
+                        time.sleep(0.01)
+                    except OSError:  # as socket.create_connection does
+                        pass
 
+        handler = MONITOR.signal.getsignal(MONITOR.signal.SIGALRM)
         started = time.monotonic()
         with patch.object(MONITOR, "CONFLICT_SCAN_SECONDS", 0.1):
             (_, body), = self.run_monitor({"": Trickle()})
         self.assertLess(time.monotonic() - started, 5)
         self.assertIn("no result within 0.1s", body)
         self.assertEqual(MONITOR.signal.getitimer(MONITOR.signal.ITIMER_REAL), (0.0, 0.0))
+        self.assertEqual(MONITOR.signal.getsignal(MONITOR.signal.SIGALRM), handler)
 
 
 if __name__ == "__main__":

@@ -882,19 +882,25 @@ def check_ingest_backlog():
 CONFLICT_SCAN_SECONDS = 60
 
 
+class TimeLimitExceeded(Exception):
+    """Not an OSError: the socket module would catch that and try again."""
+
+
 @contextlib.contextmanager
 def time_limit(seconds):
-    """Raise TimeoutError after this long, even inside a slow response."""
+    """Raise TimeLimitExceeded after this long, even inside a slow response."""
     def expire(*_args):
-        raise TimeoutError(f"no result within {seconds}s")
+        raise TimeLimitExceeded(f"no result within {seconds}s")
 
     previous = signal.signal(signal.SIGALRM, expire)
-    signal.setitimer(signal.ITIMER_REAL, seconds)
     try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
         yield
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        finally:
+            signal.signal(signal.SIGALRM, previous)
 
 
 def filer_dirs(path):
@@ -906,12 +912,17 @@ def filer_dirs(path):
                                      headers={"Accept": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
-                entries = json.load(resp)["Entries"] or []  # null when empty
+                entries = json.load(resp)["Entries"]
+            if entries is None:  # an empty directory
+                return
+            if not isinstance(entries, list):
+                raise ValueError(f"malformed listing of {path}")
+            dirs = [e["FullPath"] for e in entries if e["Mode"] & 0x80000000]
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 return
             raise
-        yield from (e["FullPath"] for e in entries if filer_is_dir(e))
+        yield from dirs
         if len(entries) < 1000:
             return
         last = entries[-1]["FullPath"].rsplit("/", 1)[-1]
