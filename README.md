@@ -66,7 +66,7 @@ If you prefer step-by-step installation:
 ### Step 1: Install k3s
 
 ```bash
-curl -sfL https://get.k3s.io | sh -
+curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="v1.35.12+k3s1" sh -
 
 # Configure kubectl
 mkdir -p ~/.kube

@@ -51,7 +51,7 @@ echo "=========================================="
 echo -e "${BLUE}[1/6] Installing cert-manager (required by security-profiles-operator)...${NC}"
 if ! $KUBECTL get crd certificates.cert-manager.io &>/dev/null; then
     echo "Installing cert-manager..."
-    $KUBECTL apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.20.5/cert-manager.yaml
+    $KUBECTL apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.4/cert-manager.yaml
     echo "Waiting for cert-manager to be ready..."
     sleep 10
     $KUBECTL wait --for=condition=ready pod -l app.kubernetes.io/instance=cert-manager -n cert-manager --timeout=180s
