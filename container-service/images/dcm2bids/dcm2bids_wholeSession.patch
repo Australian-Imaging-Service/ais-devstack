@@ -1,14 +1,47 @@
 --- a/dcm2bids_wholeSession.py
 +++ b/dcm2bids_wholeSession.py
-@@ -14,6 +14,7 @@
+@@ -14,6 +14,8 @@
  from nipype.interfaces.dcm2nii import Dcm2nii
  from collections import OrderedDict
  import requests.packages.urllib3
-+from ais_bidsmap import assign_names, complete_sidecar, output_names, subject_label
++from ais_bidsmap import assign_names, complete_sidecar, output_names, subject_label, upload_address
++from ais_reface import is_reference, is_refaced, is_structural, reface_scan, refacing_required
  requests.packages.urllib3.disable_warnings()
  
  
-@@ -200,20 +201,29 @@
+@@ -127,6 +129,8 @@
+     os.mkdir(bidsdir)
+ 
+ # Set up session
++# Before any request that carries the credentials
++host = upload_address(host, lambda url: requests.get(url, verify=False, allow_redirects=False, timeout=60))
+ sess = requests.Session()
+ sess.verify = False
+ sess.auth = (args.user, args.password)
+@@ -185,8 +189,11 @@
+     for mapentry in bidsmaptoadd:
+         if mapentry not in bidsmaplist:
+             bidsmaplist.append(mapentry)
++elif r.status_code == 404:
++    print "No site-wide BIDS map"
+ else:
+-    print "Could not read site-wide BIDS map"
++    print "ERROR: could not read the site-wide BIDS map (HTTP %s). Nothing was converted." % r.status_code
++    sys.exit(1)
+ 
+ print "Get project BIDS map if one exists"
+ r = sess.get(host + "/data/projects/%s/config/bids/bidsmap" % project, params={"contents": True})
+@@ -195,25 +202,47 @@
+     for mapentry in bidsmaptoadd:
+         if mapentry not in bidsmaplist:
+             bidsmaplist.append(mapentry)
++elif r.status_code == 404:
++    print "No project BIDS map"
+ else:
+-    print "Could not read project BIDS map"
++    # Going on without it could upload faces the project wants replaced.
++    print "ERROR: could not read the project BIDS map (HTTP %s). Nothing was converted." % r.status_code
++    sys.exit(1)
  
  # print "BIDS map: " + json.dumps(bidsmaplist)
  
@@ -41,14 +74,24 @@
 +        print "    scan %s: %s: %s" % (scanid, seriesdesc, problem)
 +    print "Add these series descriptions to the site or project BIDS map and run again."
 +    sys.exit(1)
++
++# Projects can require that structural images are refaced before they are uploaded
++refacing = refacing_required(bidsmaplist)
++faces = []
++facesLeft = []
++scanQueue = list(reversed(zip(scanIDList, seriesDescList, bidsnames, problems)))
++if refacing:
++    print "This project requires refaced structural images."
++    # The face is located on the T1w, so those scans go first
++    scanQueue.sort(key=lambda scan: scan[2] is None or not is_reference(scan[2]))
  
- # Cheat and reverse scanid and seriesdesc lists so numbering is in the right order
+-# Cheat and reverse scanid and seriesdesc lists so numbering is in the right order
 -for scanid, seriesdesc in zip(reversed(scanIDList), reversed(seriesDescList)):
-+for scanid, seriesdesc, bidsname, problem in reversed(zip(scanIDList, seriesDescList, bidsnames, problems)):
++for scanid, seriesdesc, bidsname, problem in scanQueue:
      print
      print 'Beginning process for scan %s.' % scanid
      os.chdir(builddir)
-@@ -221,32 +231,12 @@
+@@ -221,32 +250,12 @@
      print 'Assigning BIDS name for scan %s.' % scanid
  
      # BIDS subject name
@@ -85,7 +128,20 @@
  
      # Get scan resources
      print "Get scan resources for scan %s." % scanid
-@@ -493,55 +483,26 @@
+@@ -259,6 +268,12 @@
+     hasNifti = any([res["label"] == "NIFTI" for res in scanResources])  # Store this for later
+     if hasNifti and not overwrite:
+         print "Scan %s has a preexisting NIFTI resource, and I am running with overwrite=False. Skipping." % scanid
++        if refacing and is_structural(bidsname):
++            r = get(host + "/data/experiments/%s/scans/%s/files" % (session, scanid), params={"format": "json"})
++            existing = [get(host + f["URI"]).json() for f in r.json()["ResultSet"]["Result"] if f["collection"] == "BIDS" and f["Name"].endswith(".json")]
++            if not existing or not all(is_refaced(sidecar) for sidecar in existing):
++                facesLeft.append(scanid)
++                problems[scanIDList.index(scanid)] = "NOT REFACED: converted earlier and still on XNAT. Run again with overwrite on."
+         continue
+ 
+     dicomResourceList = [res for res in scanResources if res["label"] == "DICOM"]
+@@ -493,55 +508,41 @@
          if "nii" in f:
              os.rename(os.path.join(scanBidsDir, f), os.path.join(scanImgDir, f))
  
@@ -135,9 +191,6 @@
 -                if filenumber == filesinecho:
 -                    echonumber += 1
 -                    filenumber = 1  # restart count for new echo
--
--                # Increment file count each time one is renamed
--                filenumber += 1
 +    # Replace dcm2niix's own suffixes with BIDS names and complete the sidecars
 +    sidecars = {}
 +    for f in os.listdir(scanBidsDir):
@@ -150,8 +203,25 @@
 +        problems[scanIDList.index(scanid)] = str(e)
 +        print "Skipping upload for scan %s: %s" % (scanid, e)
 +        continue
+ 
+-                # Increment file count each time one is renamed
+-                filenumber += 1
++    refaced = refacing and is_structural(bidsname)
++    if refaced:
++        try:
++            images = {f.split(".", 1)[0]: os.path.join(scanImgDir, f) for f in os.listdir(scanImgDir)}
++            reface_scan(bidsname, images, sidecars, str(d.get("FrameOfReferenceUID", "")) if usingDicom else "", faces)
++        except Exception as e:
++            # Whatever went wrong, an image that may show a face is never uploaded
++            print "NOT UPLOADED: scan %s could not be refaced: %s" % (scanid, e)
++            problems[scanIDList.index(scanid)] = "NOT UPLOADED: could not be refaced: %s" % str(e).split("\n")[0]
++            facesLeft.append(scanid)
++            for f in os.listdir(scanImgDir):
++                os.remove(os.path.join(scanImgDir, f))
++            continue
++
 +    for stem, name in outputs.items():
-+        if complete_sidecar(name, sidecars[stem]):
++        if complete_sidecar(name, sidecars[stem]) or refaced:
 +            with open(os.path.join(scanBidsDir, stem + ".json"), "w") as outfile:
 +                json.dump(sidecars[stem], outfile, indent=4, separators=(",", ": "))
 +    for directory in (scanImgDir, scanBidsDir):
@@ -161,7 +231,7 @@
  
      ##########
      # Upload results
-@@ -718,3 +679,9 @@
+@@ -718,3 +719,12 @@
  
  # All done
  print 'All done with session-level metadata.'
@@ -170,4 +240,7 @@
 +print "Summary: %d of %d series have a BIDS name." % (len([n for n in bidsnames if n]), len(bidsnames))
 +for scanid, seriesdesc, problem in zip(scanIDList, seriesDescList, problems):
 +    if problem:
-+        print "    NOT CONVERTED scan %s: %s: %s" % (scanid, seriesdesc, problem)
++        print "    %s scan %s: %s: %s" % ("FACE" if scanid in facesLeft else "NOT CONVERTED", scanid, seriesdesc, problem)
++if facesLeft:
++    print "ERROR: %d structural series could not be provided with the face replaced." % len(facesLeft)
++    sys.exit(1)

@@ -16,14 +16,15 @@ The installer loads:
 - `commands/xnat2bids-setup.json` - setup command that converts an XNAT session
   with scan-level `NIFTI` resources and `BIDS` JSON sidecar resources into a
   BIDS directory.
-- `commands/dcm2bids-session.json` - local `xnat/dcm2bids-session:1.5.1-ais.3`
+- `commands/dcm2bids-session.json` - local `xnat/dcm2bids-session:1.5.1-ais.5`
   converter. It converts scan-level `DICOM` resources into scan-level `NIFTI`
   resources and `BIDS` JSON sidecars using the site or project BIDS map. Build
   it before installing the commands with `./scripts/build-dcm2bids-image.sh`.
   The image extends XNAT's 1.5.1 converter with a current dcm2niix (the bundled
   2018 version drops slice timing, phase-encoding direction and readout time on
   Siemens XA/XB data), pattern and image-type matching in BIDS maps,
-  alphanumeric `sub-` labels, correct echo numbers, `TaskName` in functional
+  optional refacing of structural images, alphanumeric `sub-` labels, correct
+  echo numbers, `TaskName` in functional
   sidecars, and a visible failure when no series matches the map.
 - `commands/dcm2niix-scan.json` - XNAT's `xnat/dcm2niix:1.6` scan- and
   session-level converter. The `dcm2niix-scan` wrapper converts one scan's
@@ -170,6 +171,41 @@ for the magnitude and phase series. Multi-echo series get an `echo-` entity from
 the sidecar's `EchoNumber`; a scan that converts to several images which are not
 separate echoes is skipped and listed. Test map changes with
 `python3 -m unittest tests/test_dcm2bids_map.py`.
+
+### Refacing structural images
+
+Add this element to a project's map to have the face and ears replaced before
+anything is uploaded:
+
+```json
+{"reface_structural": true}
+```
+
+It covers every converted series except EPI-type ones (`bold`, `cbv`, `sbref`,
+`epi`, `dwi`, `asl`, `m0scan`), including series mapped later. AFNI's
+`afni_refacer2` finds the face on each T1w. The same region is then replaced in
+the session's other structural images: with the artificial face, scaled to the
+image, or with zeros in phase images. All other voxels and the header stay
+byte-identical. Refaced sidecars list the method in `DeidentificationMethod`.
+Allow about ten minutes per T1w.
+
+An image that cannot be refaced is **not uploaded**. The container then ends as
+`Failed`, although all other series were uploaded, and the end of its log lists
+the scans marked `FACE`. This happens when:
+
+- the session has no T1w from the same scanner position (the participant was
+  repositioned, or only for example a multi-echo GRE was acquired);
+- the T1w does not align with the template;
+- the series was converted before refacing was switched on. Run the conversion
+  again with overwrite on.
+
+Refacing does not touch the original DICOM files, which still show the face, nor
+NIfTI files made by other tools such as dcm2niix. Look at the refaced T1w before
+sharing it: the alignment check catches gross errors only. In T1 maps the values
+inside the replaced region are artificial.
+
+Test changes with `tests/test_dcm2bids_reface.py`, which needs nibabel and SciPy
+and therefore also runs inside the converter image (see the file's header).
 
 By default the installer enables wrappers site-wide and for every current
 project. Set `CONTAINER_SERVICE_ENABLE_PROJECTS=none` to skip project-level
