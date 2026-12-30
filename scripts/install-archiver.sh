@@ -80,9 +80,8 @@ if [ -z "$XNAT_PASS" ]; then
 fi
 
 # DB password (optional, for pg_dump)
-VALUES_FILE="$BASE_DIR/manifests/values.yaml"
-DEFAULT_DB_PASS=$(grep -A5 "postgresql:" "$VALUES_FILE" | grep "password:" | head -1 | awk '{print $2}')
-read -sp "PostgreSQL password for DB backup [$DEFAULT_DB_PASS]: " DB_PASS
+DEFAULT_DB_PASS=$(kubectl -n ais-xnat get secret xnat-postgres -o jsonpath='{.data.password}' 2>/dev/null | base64 -d)
+read -sp "PostgreSQL password for DB backup [from Secret xnat-postgres]: " DB_PASS
 echo ""
 DB_PASS=${DB_PASS:-$DEFAULT_DB_PASS}
 
