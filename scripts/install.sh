@@ -293,6 +293,8 @@ fi
 kubectl apply -f "$BASE_DIR/manifests/postgresql.yaml"
 kubectl -n ais-xnat rollout status statefulset/xnat-postgres --timeout=300s
 check_status $?
+"$BASE_DIR/scripts/create-xnat-database.sh"
+check_status $?
 
 # Step 8: Add AIS Helm repo
 echo -e "${BLUE}[Step 9/10] Adding AIS Helm repository...${NC}"
@@ -326,7 +328,8 @@ echo "Port forward to access XNAT locally:"
 echo "  kubectl -n ais-xnat port-forward svc/xnat-web 8080:80"
 echo "  Then open: http://localhost:8080"
 echo ""
-echo "Default admin credentials: admin / admin"
+echo "Local admin login: admin, with the password from:"
+echo "  kubectl -n ais-xnat get secret xnat-web-admin -o jsonpath='{.data.password}' | base64 -d"
 echo ""
 # Get the final configured host
 FINAL_HOST=$(grep -A1 "hosts:" "$VALUES_FILE" | grep "host:" | head -1 | awk '{print $3}')

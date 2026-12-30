@@ -133,6 +133,19 @@ kubectl apply -f manifests/pv.yaml
 kubectl apply -f manifests/pvc.yaml
 kubectl apply -f manifests/configmap.yaml
 
+# Create the secrets the chart reads (use the client secret from your identity provider)
+kubectl -n ais-xnat create secret generic xnat-postgres \
+  --from-literal=password="$(openssl rand -hex 24)" \
+  --from-literal=postgres-password="$(openssl rand -hex 24)"
+read -rs CLIENT_SECRET
+printf %s "$CLIENT_SECRET" | kubectl -n ais-xnat create secret generic xnat-openid-stanford \
+  --from-file=client-secret=/dev/stdin
+
+# Start PostgreSQL and create the XNAT database
+kubectl apply -f manifests/postgresql.yaml
+kubectl -n ais-xnat rollout status statefulset/xnat-postgres
+./scripts/create-xnat-database.sh
+
 # Add AIS Helm repo
 helm repo add ais https://australian-imaging-service.github.io/charts
 helm repo update
@@ -156,7 +169,11 @@ kubectl -n ais-xnat get pods -w
 kubectl -n ais-xnat port-forward svc/xnat-web 8080:80
 ```
 
-Access XNAT at http://localhost:8080 (default: admin/admin)
+Access XNAT at http://localhost:8080. The user is `admin`; the chart generates the password on a first install:
+
+```bash
+kubectl -n ais-xnat get secret xnat-web-admin -o jsonpath='{.data.password}' | base64 -d
+```
 
 ## Key Differences from MicroK8s
 
