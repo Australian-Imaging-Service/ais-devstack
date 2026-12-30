@@ -140,6 +140,7 @@ helm repo update
 # Install XNAT with kustomize patches
 chmod +x manifests/kustomize.sh
 helm install xnat-web ais/xnat \
+  --version 2.1.1 \
   --namespace ais-xnat \
   --values manifests/values.yaml \
   --post-renderer ./manifests/kustomize.sh
@@ -322,6 +323,7 @@ After updating the configuration files:
 ```bash
 # Upgrade XNAT
 helm upgrade xnat-web ais/xnat \
+  --version 2.1.1 \
   --namespace ais-xnat \
   --values manifests/values.yaml \
   --post-renderer ./manifests/kustomize.sh
@@ -346,7 +348,7 @@ persistence:
 
 ```bash
 kubectl -n ais-xnat describe pod xnat-web-0
-kubectl -n ais-xnat logs xnat-web-0 -c home-init
+kubectl -n ais-xnat logs xnat-web-0 -c home
 ```
 
 ### NFS connection issues

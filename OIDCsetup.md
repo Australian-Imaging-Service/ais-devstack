@@ -36,7 +36,7 @@ openid:
     userAuthUri: https://login.stanford.edu/idp/profile/oidc/authorize
     userInfoUri: https://login.stanford.edu/idp/profile/oidc/userinfo
     clientId: "<from Stanford RP Manager>"
-    clientSecret: "<from Stanford RP Manager>"
+    clientSecret: "${STANFORD_OIDC_CLIENT_SECRET}"  # from Secret xnat-openid-stanford
     scopes: "openid,profile,email"
     forceUserCreate: true
     userAutoEnabled: true
@@ -150,7 +150,7 @@ From the ID token + UserInfo endpoint (with scopes `openid profile email`):
 
 Check the Tomcat access log for 500 errors on the callback:
 ```bash
-kubectl -n ais-xnat exec xnat-web-0 -c xnat-web -- \
+kubectl -n ais-xnat exec xnat-web-0 -c xnat -- \
   tail -20 /usr/local/tomcat/logs/localhost_access_log.*.txt | grep openid
 ```
 
@@ -158,7 +158,7 @@ kubectl -n ais-xnat exec xnat-web-0 -c xnat-web -- \
 
 Check the openid plugin log:
 ```bash
-kubectl -n ais-xnat exec xnat-web-0 -c xnat-web -- \
+kubectl -n ais-xnat exec xnat-web-0 -c xnat -- \
   cat /data/xnat/home/logs/openid.log
 ```
 

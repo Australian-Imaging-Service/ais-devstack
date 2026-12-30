@@ -120,17 +120,16 @@ LOCAL_STORAGE_ROOT="/srv/xnat-local-storage"
 
 CURRENT_HOST=$(grep -A1 "hosts:" "$VALUES_FILE" | grep "host:" | head -1 | awk '{print $3}')
 CURRENT_SITE_URL=$(grep "siteUrl:" "$VALUES_FILE" | head -1 | sed 's/.*siteUrl: *"\(.*\)"/\1/')
-CURRENT_DB_PASSWORD=$(grep -A5 "postgresql:" "$VALUES_FILE" | grep "password:" | head -1 | awk '{print $2}')
 CURRENT_OIDC_CLIENT_ID=$(grep "clientId:" "$VALUES_FILE" | head -1 | sed 's/.*clientId: *"\(.*\)"/\1/')
-CURRENT_OIDC_CLIENT_SECRET=$(grep "clientSecret:" "$VALUES_FILE" | head -1 | sed 's/.*clientSecret: *"\(.*\)"/\1/')
+OIDC_SECRET_SET=$(kubectl -n ais-xnat get secret xnat-openid-stanford -o name 2>/dev/null || true)
 
 echo -e "${YELLOW}Current Configuration:${NC}"
 echo "  1. Ingress Host:          $CURRENT_HOST"
 echo "  2. Site URL:              $CURRENT_SITE_URL"
-echo "  3. DB Password:           $CURRENT_DB_PASSWORD"
+echo "  3. DB Password:           kept in Secret ais-xnat/xnat-postgres (created if missing)"
 echo "  4. Local Storage Root:    $LOCAL_STORAGE_ROOT"
 echo "  5. Stanford OIDC Client:  $CURRENT_OIDC_CLIENT_ID"
-echo "  6. Stanford OIDC Secret:  ${CURRENT_OIDC_CLIENT_SECRET:0:8}..."
+echo "  6. Stanford OIDC Secret:  ${OIDC_SECRET_SET:-not set yet}"
 echo ""
 
 read -p "Do you want to modify these settings? (y/N): " modify_config
@@ -148,17 +147,13 @@ if [[ "$modify_config" =~ ^[Yy]$ ]]; then
     read -p "Site URL [$DEFAULT_SITE_URL]: " NEW_SITE_URL
     NEW_SITE_URL=${NEW_SITE_URL:-$DEFAULT_SITE_URL}
 
-    # DB Password
-    read -p "PostgreSQL Password [$CURRENT_DB_PASSWORD]: " NEW_DB_PASSWORD
-    NEW_DB_PASSWORD=${NEW_DB_PASSWORD:-$CURRENT_DB_PASSWORD}
-
     # Stanford OIDC Client ID
     read -p "Stanford OIDC Client ID [$CURRENT_OIDC_CLIENT_ID]: " NEW_OIDC_CLIENT_ID
     NEW_OIDC_CLIENT_ID=${NEW_OIDC_CLIENT_ID:-$CURRENT_OIDC_CLIENT_ID}
 
     # Stanford OIDC Client Secret
-    read -p "Stanford OIDC Client Secret [$CURRENT_OIDC_CLIENT_SECRET]: " NEW_OIDC_CLIENT_SECRET
-    NEW_OIDC_CLIENT_SECRET=${NEW_OIDC_CLIENT_SECRET:-$CURRENT_OIDC_CLIENT_SECRET}
+    read -r -s -p "Stanford OIDC Client Secret [keep current]: " NEW_OIDC_CLIENT_SECRET
+    echo ""
 
     echo ""
     echo -e "${BLUE}Updating configuration files...${NC}"
@@ -175,23 +170,10 @@ if [[ "$modify_config" =~ ^[Yy]$ ]]; then
         echo "  Updated site URL to: $NEW_SITE_URL"
     fi
 
-    # Update values.yaml - DB Password (both global.postgresql.auth.password and xnat-web.postgresql.postgresqlPassword)
-    if [ "$NEW_DB_PASSWORD" != "$CURRENT_DB_PASSWORD" ]; then
-        sed -i "s/password: $CURRENT_DB_PASSWORD/password: $NEW_DB_PASSWORD/g" "$VALUES_FILE"
-        sed -i "s/postgresqlPassword: $CURRENT_DB_PASSWORD/postgresqlPassword: $NEW_DB_PASSWORD/g" "$VALUES_FILE"
-        echo "  Updated DB password"
-    fi
-
     # Update values.yaml - Stanford OIDC Client ID
     if [ "$NEW_OIDC_CLIENT_ID" != "$CURRENT_OIDC_CLIENT_ID" ]; then
         sed -i "s|clientId: \"$CURRENT_OIDC_CLIENT_ID\"|clientId: \"$NEW_OIDC_CLIENT_ID\"|g" "$VALUES_FILE"
         echo "  Updated Stanford OIDC Client ID"
-    fi
-
-    # Update values.yaml - Stanford OIDC Client Secret
-    if [ "$NEW_OIDC_CLIENT_SECRET" != "$CURRENT_OIDC_CLIENT_SECRET" ]; then
-        sed -i "s|clientSecret: \"$CURRENT_OIDC_CLIENT_SECRET\"|clientSecret: \"$NEW_OIDC_CLIENT_SECRET\"|g" "$VALUES_FILE"
-        echo "  Updated Stanford OIDC Client Secret"
     fi
 
     echo -e "${GREEN}Configuration updated${NC}"
@@ -290,11 +272,26 @@ echo -e "${BLUE}[Step 7/10] Creating XNAT namespace...${NC}"
 kubectl create namespace ais-xnat 2>/dev/null || echo "Namespace 'ais-xnat' already exists"
 check_status $?
 
+# The OIDC client secret lives only in this Secret; the chart fills it in at pod start.
+if [ -n "${NEW_OIDC_CLIENT_SECRET:-}" ] || ! kubectl -n ais-xnat get secret xnat-openid-stanford &>/dev/null; then
+    printf %s "${NEW_OIDC_CLIENT_SECRET:-not-configured}" |
+        kubectl -n ais-xnat create secret generic xnat-openid-stanford \
+            --from-file=client-secret=/dev/stdin --dry-run=client -o yaml |
+        kubectl apply -f -
+fi
+
 # Step 7: Apply PVs, PVCs, and ConfigMap
 echo -e "${BLUE}[Step 8/10] Applying Kubernetes manifests...${NC}"
 kubectl apply -f "$BASE_DIR/manifests/pv.yaml"
 kubectl apply -f "$BASE_DIR/manifests/pvc.yaml"
 kubectl apply -f "$BASE_DIR/manifests/configmap.yaml"
+if ! kubectl -n ais-xnat get secret xnat-postgres &>/dev/null; then
+    kubectl -n ais-xnat create secret generic xnat-postgres \
+        --from-literal=password="$(openssl rand -hex 24)" \
+        --from-literal=postgres-password="$(openssl rand -hex 24)"
+fi
+kubectl apply -f "$BASE_DIR/manifests/postgresql.yaml"
+kubectl -n ais-xnat rollout status statefulset/xnat-postgres --timeout=300s
 check_status $?
 
 # Step 8: Add AIS Helm repo
@@ -307,6 +304,7 @@ check_status $?
 echo -e "${BLUE}[Step 10/10] Installing XNAT...${NC}"
 chmod +x "$BASE_DIR/manifests/kustomize.sh"
 helm upgrade --install xnat-web ais/xnat \
+  --version 2.1.1 \
   --namespace ais-xnat \
   --values "$BASE_DIR/manifests/values.yaml" \
   --post-renderer "$BASE_DIR/manifests/kustomize.sh"

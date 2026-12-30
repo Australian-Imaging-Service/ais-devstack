@@ -13,6 +13,9 @@ data:
     set -x
     shopt -s extglob
     plugins=( container-service ohif-viewer openid-auth-plugin xnat-jupyterhub-plugin )
+    # /data/xnat is an empty volume because the image is read-only. XNAT checks at
+    # start that its standard folders exist.
+    [ -d /DATA ] && mkdir -p /DATA/{fileStore,ftp,inbox,pipeline}
     # Copy Tomcat folder
     [ -d /TOMCAT ] && cp -r --preserve=mode,timestamps /usr/local/tomcat/* /TOMCAT
 
@@ -45,13 +48,12 @@ data:
     chown -R 1000 /XNAT_HOME
     # Copy plugins that are configured in values.yml
     for plugin in ${plugins[@]}; do
-      cp -r --preserve=mode,timestamps ${XNAT_HOME}/plugins/${plugin}-* /HOME-PLUGINS || true
+      cp -r --preserve=mode,timestamps ${XNAT_HOME}/plugins/${plugin}-* /XNAT_HOME_PLUGINS || true
     done
-    echo "node.id=$HOSTNAME" > /XNAT_HOME/config/node-conf.properties
 
     # allow local plugins from share
     src=/usr/local/share/xnat/plugins
-    dst=/HOME-PLUGINS
+    dst=/XNAT_HOME_PLUGINS
     for f in $(find ${src} -maxdepth 1 -type f -name "*.jar") ; do
       short_name=$(echo ${f##*/} |sed -n "s/^\([^-]*-[^-]*-\).*$/\1/p")
       if [ $(find ${dst} -maxdepth 1 -type f -name ${short_name}*.jar |wc -l) -gt 0 ] ; then
@@ -64,7 +66,7 @@ data:
 
     patch_ohif_metadata_scan() {
       local ohif_jar
-      ohif_jar=$(find /HOME-PLUGINS -maxdepth 1 -type f -name "ohif-viewer-*.jar" | sort | tail -n 1)
+      ohif_jar=$(find /XNAT_HOME_PLUGINS -maxdepth 1 -type f -name "ohif-viewer-*.jar" | sort | tail -n 1)
       if [ -z "${ohif_jar}" ]; then
         echo "OHIF metadata scan hotfix skipped: no ohif-viewer jar found"
         return 0
@@ -368,7 +370,7 @@ data:
     # which only works if plugin JARs are in WEB-INF/lib.
     if [ -d /TOMCAT/webapps/ROOT/WEB-INF/lib ]; then
       echo "Copying plugin JARs to WEB-INF/lib for classpath discovery..."
-      cp /HOME-PLUGINS/*.jar /TOMCAT/webapps/ROOT/WEB-INF/lib/ 2>/dev/null || true
+      cp /XNAT_HOME_PLUGINS/*.jar /TOMCAT/webapps/ROOT/WEB-INF/lib/ 2>/dev/null || true
     fi
 
-    chown -R 1000 /HOME-PLUGINS
+    chown -R 1000 /XNAT_HOME_PLUGINS
