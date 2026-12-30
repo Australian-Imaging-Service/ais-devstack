@@ -1,4 +1,4 @@
-"""Exercise configure-xnat-docker-socket.sh with a fake sudo and verify kustomization alignment."""
+"""Exercise configure-xnat-docker-socket.sh with a fake sudo and check the values mount it."""
 import os
 from pathlib import Path
 import subprocess
@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/configure-xnat-docker-socket.sh"
-KUSTOMIZATION = ROOT / "manifests/kustomization.yaml"
+VALUES = ROOT / "manifests/values.yaml.template"
 
 FAKE_SUDO = """#!/bin/bash
 set -eu
@@ -133,8 +133,8 @@ class DockerXnatSocketTest(unittest.TestCase):
         self.assertNotIn("systemctl stop docker.service", log)
         self.assertNotIn("systemctl restart docker.socket", log)
 
-    def test_kustomization_mounts_dedicated_socket_directory(self):
-        text = KUSTOMIZATION.read_text()
+    def test_values_mount_dedicated_socket_directory(self):
+        text = VALUES.read_text()
         self.assertIn("mountPath: /run/docker-xnat", text)
         self.assertIn("path: /run/docker-xnat", text)
         self.assertIn("type: Directory", text)
