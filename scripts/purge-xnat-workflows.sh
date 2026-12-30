@@ -2,8 +2,8 @@
 set -euo pipefail
 
 XNAT_NAMESPACE="${XNAT_NAMESPACE:-ais-xnat}"
-POSTGRES_POD="${POSTGRES_POD:-xnat-web-postgresql-0}"
-DB_USER="${DB_USER:-xnat}"
+POSTGRES_POD="${POSTGRES_POD:-xnat-postgres-0}"
+DB_USER="${DB_USER:-postgres}"
 DB_NAME="${DB_NAME:-xnat}"
 KUBECTL_CMD="${KUBECTL_CMD:-sudo kubectl}"
 LAUNCH_TIMEZONE="${XNAT_WORKFLOW_TIMEZONE:-Australia/Brisbane}"
@@ -30,8 +30,8 @@ Options:
 
 Environment:
   XNAT_NAMESPACE        Kubernetes namespace. Default: ais-xnat.
-  POSTGRES_POD          PostgreSQL pod. Default: xnat-web-postgresql-0.
-  DB_USER               PostgreSQL user. Default: xnat.
+  POSTGRES_POD          PostgreSQL pod. Default: xnat-postgres-0.
+  DB_USER               PostgreSQL user. Default: postgres.
   DB_NAME               PostgreSQL database. Default: xnat.
   KUBECTL_CMD           kubectl command, supports "sudo kubectl". Default: sudo kubectl.
   XNAT_WORKFLOW_TIMEZONE Time zone used for XNAT launch_time comparisons.
@@ -235,7 +235,16 @@ kubectl_cmd -n "${XNAT_NAMESPACE}" exec -i "${POSTGRES_POD}" -- sh -lc '
     echo "POSTGRESQL_PASSWORD/POSTGRES_PASSWORD is not set in the PostgreSQL pod" >&2
     exit 1
   fi
-  exec /opt/bitnami/postgresql/bin/psql \
+  PSQL_BIN="$(command -v psql || true)"
+  if [ -z "${PSQL_BIN}" ] && [ -x /opt/bitnami/postgresql/bin/psql ]; then
+    PSQL_BIN=/opt/bitnami/postgresql/bin/psql
+  fi
+  if [ -z "${PSQL_BIN}" ]; then
+    echo "psql not found in ${POSTGRES_POD}" >&2
+    exit 1
+  fi
+  exec "${PSQL_BIN}" \
+    -h 127.0.0.1 \
     -U "$1" \
     -d "$2" \
     -v ON_ERROR_STOP=1 \

@@ -1,0 +1,231 @@
+# Standalone official PostgreSQL 16 deployment for XNAT.
+# Replaces the archived bitnamilegacy/postgresql subchart inside the ais/xnat
+# Helm release (which now sets postgresql.enabled=false and points
+# Service/xnat-web-postgresql ExternalName to xnat-postgres.ais-xnat.svc.cluster.local).
+#
+# Credentials live in Secret/xnat-postgres (keys: password, postgres-password),
+# managed out-of-band / preserved independently of Helm upgrades.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: xnat-postgres-hl
+  namespace: ais-xnat
+  labels:
+    app.kubernetes.io/name: xnat-postgres
+    app.kubernetes.io/component: primary
+    app.kubernetes.io/instance: xnat-web
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: tcp-postgresql
+      port: 5432
+      targetPort: tcp-postgresql
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: xnat-postgres
+    app.kubernetes.io/component: primary
+    app.kubernetes.io/instance: xnat-web
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: xnat-postgres
+  namespace: ais-xnat
+  labels:
+    app.kubernetes.io/name: xnat-postgres
+    app.kubernetes.io/component: primary
+    app.kubernetes.io/instance: xnat-web
+spec:
+  type: ClusterIP
+  ports:
+    - name: tcp-postgresql
+      port: 5432
+      targetPort: tcp-postgresql
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: xnat-postgres
+    app.kubernetes.io/component: primary
+    app.kubernetes.io/instance: xnat-web
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: xnat-postgres
+  namespace: ais-xnat
+  labels:
+    app.kubernetes.io/name: xnat-postgres
+    app.kubernetes.io/component: primary
+    app.kubernetes.io/instance: xnat-web
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: xnat-postgres
+      app.kubernetes.io/component: primary
+      app.kubernetes.io/instance: xnat-web
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: xnat-postgres
+  namespace: ais-xnat
+  labels:
+    app.kubernetes.io/name: xnat-postgres
+    app.kubernetes.io/component: primary
+    app.kubernetes.io/instance: xnat-web
+spec:
+  maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: xnat-postgres
+      app.kubernetes.io/component: primary
+      app.kubernetes.io/instance: xnat-web
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: xnat-postgres
+  namespace: ais-xnat
+  labels:
+    app.kubernetes.io/name: xnat-postgres
+    app.kubernetes.io/component: primary
+    app.kubernetes.io/instance: xnat-web
+spec:
+  serviceName: xnat-postgres-hl
+  replicas: 1
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: xnat-postgres
+      app.kubernetes.io/component: primary
+      app.kubernetes.io/instance: xnat-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: xnat-postgres
+        app.kubernetes.io/component: primary
+        app.kubernetes.io/instance: xnat-web
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgresql
+          # Official PostgreSQL 16.16 (Debian 13 Trixie, en_US.utf8, 0 OS CVEs)
+          image: docker.io/library/postgres:16-trixie@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: tcp-postgresql
+              containerPort: 5432
+              protocol: TCP
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_USER
+              value: postgres
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: xnat-postgres
+                  key: postgres-password
+            - name: POSTGRES_INITDB_ARGS
+              value: "--encoding=UTF8 --locale=en_US.utf8 --data-checksums --auth-host=scram-sha-256 --auth-local=scram-sha-256"
+            - name: POSTGRES_HOST_AUTH_METHOD
+              value: scram-sha-256
+          args:
+            - -c
+            - shared_buffers=256MB
+            - -c
+            - max_connections=150
+            - -c
+            - password_encryption=scram-sha-256
+            - -c
+            - log_checkpoints=on
+            - -c
+            - log_lock_waits=on
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: "4"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          livenessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - postgres
+                - -h
+                - 127.0.0.1
+                - -p
+                - "5432"
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          readinessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - postgres
+                - -h
+                - 127.0.0.1
+                - -p
+                - "5432"
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: tmp
+              mountPath: /tmp
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: run
+          emptyDir: {}
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 20Gi

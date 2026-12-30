@@ -97,7 +97,7 @@ spec:
                     secretKeyRef: { name: xnat-archiver-creds, key: password }
                 - name: PGPASSWORD
                   valueFrom:
-                    secretKeyRef: { name: xnat-web-postgresql, key: password }
+                    secretKeyRef: { name: xnat-postgres, key: password }
                 - name: XNAT_PUBLIC_URL
                   value: "https://xnat-lucas.neurodesk.org"
                 - name: TZ_NAME

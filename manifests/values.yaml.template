@@ -8,8 +8,9 @@ global:
       password: CHANGE_ME
 
 postgresql:
-  image:
-    repository: bitnamilegacy/postgresql
+  enabled: false
+
+postgresqlExternalName: xnat-postgres.ais-xnat.svc.cluster.local
 
 xnat-web:
   postgresql:
