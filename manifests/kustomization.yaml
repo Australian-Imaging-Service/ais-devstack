@@ -1,8 +1,6 @@
-# Kustomization for XNAT StatefulSet patches
-# Adds custom local-PV volume mounts for archive, prearchive, build, plugins,
-# and the host Docker socket used by XNAT Container Service. The complete
-# archive tree is mounted at once so dynamically-created projects use durable
-# node-local storage without requiring a StatefulSet change.
+# Kustomization for the XNAT chart (2.x), applied by kustomize.sh.
+# Volumes are set in values.yaml (extraVolumes). Only what the chart cannot
+# express is patched here: our init script instead of the chart's own copy step.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -16,35 +14,15 @@ patches:
       spec:
         template:
           spec:
-            containers:
-              - name: xnat-web
-                volumeMounts:
-                  - mountPath: /data/xnat/archive
-                    name: xnat-gpfs
-                    subPath: archive
-                  - mountPath: /data/xnat/prearchive
-                    name: xnat-nfs
-                    subPath: data/prearchive
-                  - mountPath: /data/xnat/build
-                    name: xnat-build
-                  - mountPath: /data/xnat/object-store
-                    name: object-store
-                    readOnly: true
-                    mountPropagation: HostToContainer
-                  - mountPath: /usr/local/share/xnat/plugins
-                    name: xnat-nfs
-                    readOnly: true
-                    subPath: plugins
-                  - mountPath: /usr/local/bin/init.sh
-                    name: init
-                    readOnly: true
-                    subPath: init.sh
-                  - mountPath: /run/docker-xnat
-                    name: docker-sock
             initContainers:
-              - name: home-init
+              # The chart leaves this image unpinned, so every start would need ghcr.io.
+              - name: config
+                image: ghcr.io/sydneyresearchtech/debian@sha256:98bba08e42c3db56f3259a4099049b8f116a48c8f1f9d26dbd97fc344df31baf
+                imagePullPolicy: IfNotPresent
+              - name: home
                 command:
                   - /usr/local/bin/init.sh
+                args: null
                 volumeMounts:
                   - mountPath: /usr/local/share/xnat/plugins
                     name: xnat-nfs
@@ -54,32 +32,7 @@ patches:
                     name: init
                     readOnly: true
                     subPath: init.sh
-            volumes:
-              - $patch: delete
-                name: archive
-              - $patch: delete
-                name: prearchive
-              - name: xnat-nfs
-                persistentVolumeClaim:
-                  claimName: pv-xnat-nfs
-              - name: xnat-gpfs
-                persistentVolumeClaim:
-                  claimName: pv-xnat-gpfs
-              - name: xnat-build
-                persistentVolumeClaim:
-                  claimName: pv-xnat-build
-              - name: object-store
-                hostPath:
-                  path: /srv/xnat-local-storage/gpfs/object-store
-                  type: DirectoryOrCreate
-              - name: init
-                configMap:
-                  name: xnat-web-init
-                  defaultMode: 0555
-                  items:
-                    - key: init.sh
-                      path: init.sh
-              - name: docker-sock
-                hostPath:
-                  path: /run/docker-xnat
-                  type: Directory
+                  - mountPath: /tmp
+                    name: tmp
+                  - mountPath: /DATA
+                    name: data

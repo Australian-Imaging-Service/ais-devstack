@@ -5,7 +5,9 @@ global:
     auth:
       database: xnat
       username: xnat
-      password: CHANGE_ME
+      existingSecret: xnat-postgres
+      secretKeys:
+        userPasswordKey: password
 
 postgresql:
   enabled: false
@@ -13,15 +15,13 @@ postgresql:
 postgresqlExternalName: xnat-postgres.ais-xnat.svc.cluster.local
 
 xnat-web:
-  postgresql:
-    postgresqlDatabase: xnat
-    postgresqlUsername: xnat
-    postgresqlPassword: CHANGE_ME
+  # Chart 2.x would otherwise name everything xnat-web-xnat-web.
+  fullnameOverride: xnat-web
 
   replicaCount: 1
 
   # 1.9.3.10 and 1.10.3 fix a takeover of the site by visitors without an account.
-  # The chart default (1.9.3.1) is vulnerable, so never leave this unset.
+  # Never go back below them.
   image:
     tag: "1.10.3"
 
@@ -52,7 +52,25 @@ xnat-web:
       cpu: "2"
       memory: 4096Mi
 
-  nonheapmem: 3096Mi
+  # XNAT runs as root here: it uses the host Docker socket, and the archive on the
+  # node is owned by root. It keeps only the privileges needed to work with files
+  # that containers created as other users, and its image is read-only.
+  # fsGroup must stay empty, otherwise Kubernetes changes the group of every file
+  # in the archive at each start.
+  podSecurityContext:
+    runAsUser: 0
+    runAsGroup: 0
+    fsGroup: null
+  securityContext:
+    runAsNonRoot: false
+    capabilities:
+      drop:
+        - ALL
+      add:
+        - CHOWN
+        - DAC_OVERRIDE
+        - FOWNER
+        - FSETID
 
   persistence:
     cache:
@@ -60,15 +78,72 @@ xnat-web:
       mountPath: "/data/xnat/cache"
       size: 1Gi
 
+  # The archive and prearchive use subfolders of node-local volumes, which the chart
+  # cannot express. An empty size turns its own mounts off; see extraVolumeMounts.
   volumes:
     archive:
-      accessMode: ReadWriteMany
-      existingClaim: "pv-xnat-gpfs"
-      mountPath: "/data/xnat/archive"
+      size: ""
     prearchive:
-      accessMode: ReadWriteMany
-      existingClaim: "pv-xnat-nfs"
-      mountPath: "/data/xnat/prearchive"
+      size: ""
+
+  extraVolumes:
+    - name: data
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
+    - name: root-cache
+      emptyDir: {}
+    - name: xnat-nfs
+      persistentVolumeClaim:
+        claimName: pv-xnat-nfs
+    - name: xnat-gpfs
+      persistentVolumeClaim:
+        claimName: pv-xnat-gpfs
+    - name: xnat-build
+      persistentVolumeClaim:
+        claimName: pv-xnat-build
+    - name: object-store
+      hostPath:
+        path: /srv/xnat-local-storage/gpfs/object-store
+        type: DirectoryOrCreate
+    - name: docker-sock
+      hostPath:
+        path: /run/docker-xnat
+        type: Directory
+    - name: init
+      configMap:
+        name: xnat-web-init
+        defaultMode: 0555
+
+  extraVolumeMounts:
+    - mountPath: /data/xnat
+      name: data
+    - mountPath: /tmp
+      name: tmp
+    - mountPath: /root/.cache
+      name: root-cache
+    - mountPath: /data/xnat/archive
+      name: xnat-gpfs
+      subPath: archive
+    - mountPath: /data/xnat/prearchive
+      name: xnat-nfs
+      subPath: data/prearchive
+    - mountPath: /data/xnat/build
+      name: xnat-build
+    - mountPath: /data/xnat/object-store
+      name: object-store
+      readOnly: true
+      mountPropagation: HostToContainer
+    - mountPath: /run/docker-xnat
+      name: docker-sock
+
+  # Filled in from the Secret when the pod starts, so the client secret is not
+  # stored in a ConfigMap.
+  pluginSecrets:
+    - existingSecret: xnat-openid-stanford
+      secretKeys:
+        - name: STANFORD_OIDC_CLIENT_SECRET
+          key: client-secret
 
   plugins:
     container-service: []
@@ -96,7 +171,7 @@ xnat-web:
             userAuthUri: https://login.stanford.edu/idp/profile/oidc/authorize
             userInfoUri: https://login.stanford.edu/idp/profile/oidc/userinfo
             clientId: "w-8e73882581ab1d"
-            clientSecret: "YOUR_STANFORD_OIDC_CLIENT_SECRET"
+            clientSecret: "${STANFORD_OIDC_CLIENT_SECRET}"
             scopes: "openid,profile,email"
             link: '<p>To sign-in using your Stanford credentials, please click on the button below.</p><p><a href="/openid-login?providerId=stanford">Login with Stanford (SUNet ID)</a></p>'
             shouldFilterEmailDomains: false

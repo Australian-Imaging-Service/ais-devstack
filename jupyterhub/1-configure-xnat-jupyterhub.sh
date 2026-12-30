@@ -69,7 +69,7 @@ xnat_api() {
         curl_args+=(-H "Content-Type: application/json" -d "$data")
     fi
 
-    kubectl -n ais-xnat exec "$XNAT_POD" -c xnat-web -- \
+    kubectl -n ais-xnat exec "$XNAT_POD" -c xnat -- \
         curl "${curl_args[@]}" "http://localhost:8080${path}" 2>/dev/null
 }
 

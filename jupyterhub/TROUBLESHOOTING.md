@@ -636,7 +636,7 @@ kubectl exec -n jupyter jupyter-<username> -- ls -la /data/xnat/archive/
 **Solution:**
 ```bash
 # 1. Verify XNAT plugin is installed
-kubectl exec -n ais-xnat xnat-web-0 -c xnat-web -- \
+kubectl exec -n ais-xnat xnat-web-0 -c xnat -- \
   ls -la /data/xnat/home/plugins/ | grep jupyterhub
 
 # 2. Check plugin is enabled in XNAT Admin UI
@@ -657,7 +657,7 @@ kubectl exec -n ais-xnat xnat-web-0 -c xnat-web -- \
 #### Problem: XNAT can't reach JupyterHub API
 ```bash
 # From XNAT pod, test connectivity
-kubectl exec -n ais-xnat xnat-web-0 -c xnat-web -- \
+kubectl exec -n ais-xnat xnat-web-0 -c xnat -- \
   curl -v http://proxy-public.jupyter.svc.cluster.local/jupyter/hub/api
 
 # Check service exists
@@ -670,7 +670,7 @@ kubectl get endpoints -n jupyter proxy-public
 kubectl logs -n jupyter -l component=hub | grep -i "service.*token"
 
 # Test with correct token
-kubectl exec -n ais-xnat xnat-web-0 -c xnat-web -- \
+kubectl exec -n ais-xnat xnat-web-0 -c xnat -- \
   curl -H "Authorization: token <jupyter-token>" \
   http://proxy-public.jupyter.svc.cluster.local/jupyter/hub/api
 ```
@@ -678,14 +678,14 @@ kubectl exec -n ais-xnat xnat-web-0 -c xnat-web -- \
 #### Problem: XNAT user-options API not found (404)
 ```bash
 # Check if XNAT plugin endpoint exists
-kubectl exec -n ais-xnat xnat-web-0 -c xnat-web -- \
+kubectl exec -n ais-xnat xnat-web-0 -c xnat -- \
   curl -u admin:admin http://localhost:8080/xapi/jupyterhub/users/testuser/server/user-options
 
 # Check XNAT logs for API errors
-kubectl logs -n ais-xnat xnat-web-0 -c xnat-web | grep -i jupyterhub
+kubectl logs -n ais-xnat xnat-web-0 -c xnat | grep -i jupyterhub
 
 # Verify plugin REST endpoint is registered
-kubectl exec -n ais-xnat xnat-web-0 -c xnat-web -- \
+kubectl exec -n ais-xnat xnat-web-0 -c xnat -- \
   curl -u admin:admin http://localhost:8080/xapi/jupyterhub
 
 # Expected endpoints:
@@ -746,7 +746,7 @@ curl -X POST \
 kubectl get pods -n jupyter | grep jupyter-
 
 # 5. Check network connectivity between XNAT and JupyterHub
-kubectl exec -n ais-xnat xnat-web-0 -c xnat-web -- \
+kubectl exec -n ais-xnat xnat-web-0 -c xnat -- \
   curl -v http://proxy-public.jupyter.svc.cluster.local/jupyter/hub/api
 ```
 
@@ -1255,7 +1255,7 @@ kubectl logs -n jupyter jupyter-{username}
 kubectl logs -n jupyter jupyter-{username} -c workspace-setup
 
 # 5. XNAT logs (plugin activity)
-kubectl logs -n ais-xnat xnat-web-0 -c xnat-web | grep -i jupyterhub
+kubectl logs -n ais-xnat xnat-web-0 -c xnat | grep -i jupyterhub
 
 # 6. Longhorn logs (storage issues)
 kubectl logs -n longhorn-system -l app=longhorn-manager
