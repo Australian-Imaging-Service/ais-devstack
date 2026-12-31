@@ -16,7 +16,7 @@ The installer loads:
 - `commands/xnat2bids-setup.json` - setup command that converts an XNAT session
   with scan-level `NIFTI` resources and `BIDS` JSON sidecar resources into a
   BIDS directory.
-- `commands/dcm2bids-session.json` - local `xnat/dcm2bids-session:1.5.1-ais.5`
+- `commands/dcm2bids-session.json` - local `xnat/dcm2bids-session:1.5.1-ais.6`
   converter. It converts scan-level `DICOM` resources into scan-level `NIFTI`
   resources and `BIDS` JSON sidecars using the site or project BIDS map. Build
   it before installing the commands with `./scripts/build-dcm2bids-image.sh`.
@@ -164,6 +164,24 @@ The pattern must match the whole description, so `..._TR2000` does not catch
 `..._TR2000_invPE`. Exact entries win over patterns. Repeats of a name are
 numbered `run-01`, `run-02` in scan order; repeats of a name that already states
 its run are skipped as ambiguous.
+
+If repeats carry their own marker, such as `dynaLoc_run01R` for a repeat of an
+interrupted `dynaLoc_run01`, map them to the same name and add
+`"replaces": true`. The repeat then takes the name and the original is not
+converted. If the original was converted earlier, delete its `NIFTI` and `BIDS`
+resources, because the converter leaves scans without a name untouched.
+
+To name a single scan that was labelled wrongly at the scanner, add its session
+and scan number. The description must match as well:
+
+```json
+{
+  "session": "XNAT_E00414",
+  "scan": "10",
+  "series_description": "ep2d_bold_1p4mm_TE19_TR1000",
+  "bidsname": "task-langLoc_run-1_bold"
+}
+```
 
 Series from one acquisition can share a description. Add `"image_type"` to match
 only scans whose DICOM `ImageType` contains that value, such as `"M"` and `"P"`

@@ -11,6 +11,12 @@ Exact entries win over patterns; patterns are tried in map order.
 "image_type" restricts an entry to scans whose DICOM ImageType has that value,
 e.g. "M" or "P" for the magnitude and phase series of one acquisition, which
 share a series description.
+
+"session" and "scan" restrict an entry to one scan, for a series that was named
+wrongly at the scanner. Such an entry wins over all others.
+
+"replaces": true marks a pattern for repeated runs: other scans that resolve to
+the same BIDS name are the interrupted originals and are not converted.
 """
 import collections
 import re
@@ -45,52 +51,60 @@ def insert_entity(name, key, value):
 
 
 def compile_map(entries):
-    exact, patterns = [], []
+    single, exact, patterns = [], [], []
     for entry in entries:
         if 'series_description' not in entry or 'bidsname' not in entry:
             continue
-        image_type = entry.get('image_type', '').upper()
-        if entry.get('match') == 'regex':
-            regex = re.compile(r'(?:%s)\Z' % entry['series_description'], re.IGNORECASE)
-            patterns.append((regex, image_type, entry['bidsname']))
+        regex = entry.get('match') == 'regex'
+        text = entry['series_description'] if regex else re.escape(entry['series_description'])
+        compiled = (re.compile(r'(?:%s)\Z' % text, re.IGNORECASE), regex, entry)
+        if 'session' in entry or 'scan' in entry:
+            single.append(compiled)
+        elif regex:
+            patterns.append(compiled)
         else:
             # Later (project) entries override earlier (site) ones.
-            exact.insert(0, (entry['series_description'].lower(), image_type, entry['bidsname']))
-    return exact, patterns
+            exact.insert(0, compiled)
+    return single + exact + patterns
 
 
-def resolve(description, image_type, compiled):
-    exact, patterns = compiled
+def resolve(description, image_type, compiled, session=None, scan=None):
+    """Return (BIDS name, map entry) of the first entry that fits, or (None, None)."""
     # XNAT returns ImageType with single or doubled backslashes.
     present = set(value for value in (image_type or '').upper().split('\\') if value)
-    for literal, wanted, bidsname in exact:
-        if description.lower() == literal and (not wanted or wanted in present):
-            return bidsname
-    for regex, wanted, bidsname in patterns:
-        match = regex.match(description)
-        if match and (not wanted or wanted in present):
-            return match.expand(bidsname)
-    return None
+    for pattern, regex, entry in compiled:
+        if ('session' in entry or 'scan' in entry) and (entry.get('session'), entry.get('scan')) != (session, scan):
+            continue
+        match = pattern.match(description)
+        if match and (not entry.get('image_type') or entry['image_type'].upper() in present):
+            return (match.expand(entry['bidsname']) if regex else entry['bidsname']), entry
+    return None, None
 
 
-def assign_names(descriptions, entries, image_types=None):
+def assign_names(descriptions, entries, image_types=None, session=None, scans=None):
     """Return (names, problems), both aligned with the scan order given.
 
     names[i] is None when scan i must not be converted; problems[i] says why.
     Repeats of a name get run-01, run-02, ... in scan order. A repeat of a name
     that already states its run is ambiguous (which one is the real run 3?), so
-    none of them is converted rather than mislabelling data.
+    none of them is converted rather than mislabelling data. The exception is a
+    repeat matched by a "replaces" entry, which takes the name from the original.
     """
     compiled = compile_map(entries)
     image_types = image_types or [''] * len(descriptions)
-    resolved = [resolve(d, t, compiled) for d, t in zip(descriptions, image_types)]
-    totals = collections.Counter(n for n in resolved if n is not None)
+    scans = scans or [None] * len(descriptions)
+    resolved = [resolve(d, t, compiled, session, s) for d, t, s in zip(descriptions, image_types, scans)]
+    repeated = dict((name, d) for (name, entry), d in zip(resolved, descriptions) if name and entry.get('replaces'))
+    totals = collections.Counter(n for n, entry in resolved if n and (n not in repeated or entry.get('replaces')))
     seen = collections.Counter()
     names, problems = [], []
-    for name in resolved:
+    for name, entry in resolved:
         problem = None
         if name is None:
             problem = 'not found in BIDSMAP'
+        elif name in repeated and not entry.get('replaces'):
+            problem = 'replaced by its repeat %s' % repeated[name]
+            name = None
         elif totals[name] > 1:
             if 'run' in entities(name):
                 problem = '%d scans map to %s; map or relabel them individually' % (totals[name], name)

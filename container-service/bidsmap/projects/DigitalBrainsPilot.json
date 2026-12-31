@@ -9,6 +9,18 @@
   },
   {
     "match": "regex",
+    "series_description": "(dynaLoc)_run(\\d+)R_ep2d_bold_\\d+p\\d+mm_.*TR\\d+",
+    "replaces": true,
+    "bidsname": "task-\\1_run-\\2_bold"
+  },
+  {
+    "session": "XNAT_E00414",
+    "scan": "10",
+    "series_description": "ep2d_bold_1p4mm_TE19_TR1000",
+    "bidsname": "task-langLoc_run-1_bold"
+  },
+  {
+    "match": "regex",
     "series_description": "ep2d_bold_\\d+p\\d+mm_TE\\d+_TR\\d+_(fLoc|langLoc|dynaLoc)_run(\\d+)",
     "bidsname": "task-\\1_run-\\2_bold"
   },
