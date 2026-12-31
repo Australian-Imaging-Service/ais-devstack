@@ -59,7 +59,9 @@ validate_map() {
         all(.[]; has("series_description") and has("bidsname"))
     and all(.[]; (.series_description | type == "string") and (.bidsname | type == "string"))
     and all(.[]; (.match // "exact") | IN("exact", "regex"))
-    and all(.[]; (.image_type // "") | type == "string"))
+    and all(.[]; (.image_type // "") | type == "string")
+    and all(.[]; (.replaces // false) | type == "boolean")
+    and all(.[] | select(has("session") or has("scan")); (.session | type == "string") and (.scan | type == "string")))
   ' "$1" >/dev/null || { echo "Invalid BIDS map: $1" >&2; exit 1; }
 }
 

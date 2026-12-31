@@ -41,7 +41,7 @@ class MapTests(unittest.TestCase):
 
     def test_ambiguous_series_stay_unmapped(self):
         for description in ['AAhead_scout', 'ep2d_bold_1p0mm_TE19_TR2000',
-                            'ep2d_bold_1p0mm_TE19_TR2000_RR', 'dynaLoc_run01R_ep2d_bold_1p8mm_TE21_TR1000']:
+                            'ep2d_bold_1p0mm_TE19_TR2000_RR', 'fLoc_run01R_ep2d_bold_1p8mm_TE21_TR1000']:
             self.assertEqual(self.names([description]), [None], description)
 
     def test_repeats_are_numbered_in_scan_order(self):
@@ -97,6 +97,24 @@ class MapTests(unittest.TestCase):
         names, problems = assign_names(['fLoc_run01_ep2d_bold_1p0mm_TE19_TR2000'] * 2, PILOT)
         self.assertEqual(names, [None, None])
         self.assertIn('2 scans map to task-fLoc_run-01_bold', problems[0])
+
+    def test_repeat_replaces_the_interrupted_run(self):
+        run, repeat = 'dynaLoc_run01_ep2d_bold_1p8mm_TE21_TR1000', 'dynaLoc_run01R_ep2d_bold_1p8mm_TE21_TR1000'
+        other = 'dynaLoc_run02_ep2d_bold_1p8mm_TE21_TR1000'
+        for order in ([run, repeat, other], [repeat, other, run]):
+            names, problems = assign_names(order, PILOT)
+            self.assertEqual(dict(zip(order, names)), {run: None, repeat: 'task-dynaLoc_run-01_bold', other: 'task-dynaLoc_run-02_bold'})
+            self.assertEqual(problems[order.index(run)], 'replaced by its repeat ' + repeat)
+        self.assertEqual(self.names([repeat]), ['task-dynaLoc_run-01_bold'])
+        self.assertEqual(self.names([run, repeat, repeat]), [None] * 3)
+
+    def test_entry_for_one_scan(self):
+        series = 'ep2d_bold_1p4mm_TE19_TR1000'
+        self.assertEqual(assign_names([series] * 2, PILOT, None, 'XNAT_E00414', ['7', '10'])[0], [None, 'task-langLoc_run-1_bold'])
+        self.assertEqual(assign_names([series] * 2, PILOT, None, 'XNAT_E00999', ['7', '10'])[0], [None, None])
+        self.assertEqual(assign_names(['AAhead_scout'], PILOT, None, 'XNAT_E00414', ['10'])[0], [None])
+        entries = [{'series_description': 'x', 'bidsname': 'T1w'}, {'series_description': 'x', 'bidsname': 'T2w', 'session': 'E', 'scan': '2'}]
+        self.assertEqual(assign_names(['x', 'x'], entries, None, 'E', ['1', '2'])[0], ['T1w', 'T2w'])
 
     def test_exact_entries_are_literal_case_insensitive_and_win(self):
         entries = [{'series_description': 'a.c', 'bidsname': 'T2w'},

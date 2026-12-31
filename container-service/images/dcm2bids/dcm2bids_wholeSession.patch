@@ -62,7 +62,7 @@
 -# Count occurrences
 -bidscount = collections.Counter(resolved)
 +# Assign a BIDS name to every scan (exact or "match": "regex" map entries)
-+bidsnames, problems = assign_names(seriesDescList, bidsmaplist, [imageTypes.get(scanid, '') for scanid in scanIDList])
++bidsnames, problems = assign_names(seriesDescList, bidsmaplist, [imageTypes.get(scanid, '') for scanid in scanIDList], session, scanIDList)
  
 -# Remove multiples
 -multiples = {seriesdesc: count for seriesdesc, count in bidscount.viewitems() if count > 1}
