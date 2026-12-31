@@ -451,11 +451,24 @@ spec:
       activeDeadlineSeconds: 180
       template:
         spec:
+          automountServiceAccountToken: false
           restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
           containers:
             - name: provision
-              image: ghcr.io/akshitbeniwal/xnat-ingest:v5
+              image: xnat-project-provisioner:20261231
               imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
               command:
                 - python3
                 - /opt/xnat-project-provisioner/provision-projects.py

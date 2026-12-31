@@ -6,7 +6,7 @@ set -e
 # v1.11.0 has a confirmed instance-manager proxy connection leak that causes
 # unbounded memory growth. Keep this pinned to a tested release containing the
 # permanent fix instead of silently installing whichever chart is newest.
-LONGHORN_VERSION="${LONGHORN_VERSION:-1.12.2}"
+LONGHORN_VERSION="${LONGHORN_VERSION:-1.13.1}"
 
 # Color codes
 GREEN='\033[0;32m'
@@ -63,12 +63,15 @@ echo -e "${BLUE}[2/4] Creating longhorn-system namespace...${NC}"
 $KUBECTL create namespace longhorn-system 2>/dev/null || echo "Namespace already exists"
 
 # Install Longhorn with environment-specific settings
+# csi.allowControllerSecretAccess=false avoids granting cluster-wide Secret-read
+# RBAC to Longhorn CSI sidecars (none of our StorageClasses use controller Secrets).
 echo -e "${BLUE}[3/4] Installing Longhorn...${NC}"
 $HELM upgrade --install longhorn longhorn/longhorn \
   --namespace longhorn-system \
   --version "$LONGHORN_VERSION" \
   --set defaultSettings.defaultDataPath="$LONGHORN_DATA_PATH" \
   --set csi.kubeletRootDir="$KUBELET_PATH" \
+  --set csi.allowControllerSecretAccess=false \
   --set persistence.defaultClass=true \
   --set persistence.defaultClassReplicaCount=1 \
   --set defaultSettings.replicaAutoBalance="least-effort"

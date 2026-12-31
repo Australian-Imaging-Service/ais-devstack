@@ -212,7 +212,7 @@ helm repo update
 
 helm upgrade --install cert-manager jetstack/cert-manager \
   --namespace cert-manager \
-  --version v1.21.4 \
+  --version v1.22.0 \
   --create-namespace \
   --set crds.enabled=true
 

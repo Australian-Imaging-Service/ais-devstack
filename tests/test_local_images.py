@@ -48,11 +48,11 @@ class LocalImagesTest(unittest.TestCase):
         result, log = self.recover()
         self.assertEqual(result.returncode, 0, result.stderr)
         expected = set()
-        for name in ("gcs-fuse-mount", "archive-cronjob", "platform-monitor", "platform-security-scan"):
+        for name in ("gcs-fuse-mount", "archive-cronjob", "platform-monitor", "platform-security-scan", "xnat-project-provisioner"):
             source = (ROOT / "manifests" / (name + ".yaml")).read_text()
             image, = re.findall(r"^ +image: (xnat-\S+)", source, re.M)
             expected.add(image)
-        self.assertEqual(len(expected), 3)
+        self.assertEqual(len(expected), 4)
         self.assertEqual(set(re.findall(r"images label docker.io/library/(\S+)", log)), expected)
         self.assertNotIn("docker save", log)
 

@@ -2,7 +2,7 @@
 # Run on xnat-host. Restore only missing tags. Rebuilding is an installer action.
 set -euo pipefail
 if (( $# == 0 )); then
-    set -- xnat-gcsfuse:latest xnat-gcs-archiver:latest xnat-platform-monitor:ingest-conflicts-20261229
+    set -- xnat-gcsfuse:latest xnat-gcs-archiver:latest xnat-platform-monitor:ingest-conflicts-20261229 xnat-project-provisioner:20261231
 fi
 
 target_digest() {

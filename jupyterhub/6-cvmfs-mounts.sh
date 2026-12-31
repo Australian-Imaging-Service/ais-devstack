@@ -66,19 +66,22 @@ done
 # Install smarter-device-manager for /dev/fuse access
 echo -e "${BLUE}[4/9] Installing smarter-device-manager...${NC}"
 $HELM upgrade --install smarter-device-manager smarter-device-manager/smarter-device-manager \
+  --version "${SMARTER_DEVICE_MANAGER_VERSION:-0.0.10}" \
   -n mounts \
   --set config[0].devicematch="^fuse$" \
   --set config[0].nummaxdevices=20 \
   --wait
 
-# Install CVMFS CSI driver
+# Install CVMFS CSI driver (and supplemental PV-patch RBAC for external-provisioner)
 echo -e "${BLUE}[5/9] Installing CVMFS CSI driver...${NC}"
+$KUBECTL apply -f "$SCRIPT_DIR/cvmfs_mount/templates/provisioner-pv-patch-rbac.yaml"
 $HELM upgrade --install cvmfs-csi oci://registry.cern.ch/kubernetes/charts/cvmfs-csi \
   --version "${CVMFS_CSI_VERSION:-2.6.1}" \
   -n mounts \
   -f "$SCRIPT_DIR/cvmfs_mount/values.yaml" \
   --set kubeletDirectory="$KUBELET_PATH" \
   --wait
+echo -e "${YELLOW}Note: cvmfs-csi-nodeplugin uses OnDelete; recreate its pod when zero notebooks are running to activate driver/registrar updates.${NC}"
 
 # Create CVMFS PVC in jupyter namespace
 echo -e "${BLUE}[6/9] Creating CVMFS PVC...${NC}"
