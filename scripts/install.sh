@@ -47,7 +47,7 @@ if command -v kubectl &> /dev/null && kubectl get nodes &> /dev/null; then
 else
     echo "Installing k3s WITHOUT Traefik (using nginx ingress instead)..."
     echo "Note: Disabling Traefik to avoid conflicts with nginx ingress controller"
-    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="v1.35.12+k3s1" INSTALL_K3S_EXEC="server" sh -s - --disable=traefik
+    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="v1.36.8+k3s1" INSTALL_K3S_EXEC="server" sh -s - --disable=traefik
 
     # Wait for k3s to be ready
     echo "Waiting for k3s to start..."
