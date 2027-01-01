@@ -32,8 +32,13 @@ The installer loads:
   `dcm2niix-session` wrapper recursively converts every DICOM series in an MR
   session into a session resource labeled `NIFTI`. BIDS JSON sidecars are
   enabled by default for both wrappers.
-- `commands/mriqc-session.json` - `nipreps/mriqc:24.0.2` participant-level
-  MRIQC command, enabled site-wide for `xnat:mrSessionData`.
+- `commands/mriqc-session.json` - Neurodesk `vnmd/mriqc_26.1.1:20270101`
+  participant-level MRIQC command, enabled site-wide for `xnat:mrSessionData`.
+  The Neurodesk image carries a memory fix that upstream MRIQC lacks. Version 26
+  writes the quality metrics as `.parquet` tables with an `+iqms.json` sidecar.
+  Do not mix them with results from 24.0.2: several BOLD metrics come out
+  differently, such as `tsnr`, `aor` and `gcor`. The T1w metric `qi_2` also
+  varies between repeated runs of the same version.
 - `commands/fmriprep-session.json` - local `xnat/fmriprep:25.2.5-ais.2`
   participant-level fMRIPrep command through `xnat2bids`, enabled site-wide for
   `xnat:mrSessionData`. Build it before installing the commands with

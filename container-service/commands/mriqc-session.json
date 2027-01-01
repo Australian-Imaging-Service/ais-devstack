@@ -2,10 +2,10 @@
   "name": "mriqc-bids",
   "label": "MRIQC",
   "description": "Runs MRIQC participant-level quality control on an XNAT MR session after converting XNAT NIFTI/BIDS resources to BIDS layout.",
-  "version": "24.0.2-ais.1",
+  "version": "26.1.1-ais.1",
   "schema-version": "1.0",
   "type": "docker",
-  "image": "nipreps/mriqc:24.0.2",
+  "image": "vnmd/mriqc_26.1.1:20270101",
   "index": "https://index.docker.io/v1/",
   "info-url": "https://mriqc.readthedocs.io/",
   "command-line": "mriqc /input /output participant --species human --no-sub --notrack --no-datalad-get --nprocs #NPROCS# --omp-nthreads #OMP_NTHREADS# --mem #MEMORY_GB# -w /work",
@@ -16,8 +16,7 @@
   "limit-cpu": "4.0",
   "environment-variables": {
     "HOME": "/work/home",
-    "MPLCONFIGDIR": "/work/matplotlib",
-    "TEMPLATEFLOW_HOME": "/work/templateflow"
+    "MPLCONFIGDIR": "/work/matplotlib"
   },
   "mounts": [
     {
