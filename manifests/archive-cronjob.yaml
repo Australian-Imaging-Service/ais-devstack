@@ -39,9 +39,8 @@ spec:
                 - name: DB_PASS
                   valueFrom:
                     secretKeyRef:
-                      name: xnat-archiver-creds
-                      key: db-password
-                      optional: true
+                      name: xnat-postgres
+                      key: password
                 - name: XNAT_USER
                   valueFrom:
                     secretKeyRef:

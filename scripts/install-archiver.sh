@@ -79,11 +79,11 @@ if [ -z "$XNAT_PASS" ]; then
     exit 1
 fi
 
-# DB password (optional, for pg_dump)
-DEFAULT_DB_PASS=$(kubectl -n ais-xnat get secret xnat-postgres -o jsonpath='{.data.password}' 2>/dev/null | base64 -d)
-read -sp "PostgreSQL password for DB backup [from Secret xnat-postgres]: " DB_PASS
-echo ""
-DB_PASS=${DB_PASS:-$DEFAULT_DB_PASS}
+# PostgreSQL backup credentials are read directly from Secret ais-xnat/xnat-postgres
+# (key: password) by manifests/archive-cronjob.yaml — no duplicate copy needed here.
+if ! kubectl -n ais-xnat get secret xnat-postgres &>/dev/null; then
+    echo -e "${YELLOW}Warning: Secret ais-xnat/xnat-postgres not found yet; create it before running archiver jobs.${NC}"
+fi
 
 # Container registry
 read -p "Container image name [xnat-gcs-archiver:latest]: " IMAGE_NAME
@@ -119,12 +119,11 @@ GCS_FUSE_FILE="$BASE_DIR/manifests/gcs-fuse-mount.yaml"
 sed -i "s|key: .*\.json|key: ${SA_KEY_FILENAME}|" "$CRONJOB_FILE"
 sed -i "s|key: .*\.json|key: ${SA_KEY_FILENAME}|" "$GCS_FUSE_FILE"
 
-# XNAT archiver credentials
+# XNAT archiver credentials (XNAT REST admin login only; DB password lives in Secret/xnat-postgres)
 kubectl -n ais-xnat delete secret xnat-archiver-creds 2>/dev/null || true
 kubectl -n ais-xnat create secret generic xnat-archiver-creds \
     --from-literal=username="$XNAT_USER" \
-    --from-literal=password="$XNAT_PASS" \
-    --from-literal=db-password="$DB_PASS"
+    --from-literal=password="$XNAT_PASS"
 
 check_status $?
 
